@@ -40,6 +40,9 @@ def bytes_to_base64(value: bytes | bytearray) -> str:
     return base64.b64encode(bytes(value)).decode("ascii")
 
 
+ZERO_BYTES: bytes = bytes([0])
+
+
 def base64_to_bytes(value: str) -> bytes:
     """Decode standard padded base64. Throws on bad length or characters."""
     if len(value) == 0:
@@ -56,6 +59,15 @@ def base64_to_bytes_checked(value: str, field: str) -> bytes:
     """Decode base64, throwing a field-labelled error on empty input."""
     if not value:
         raise ValueError(f"invalid base64 payload for {field}")
+    return base64_to_bytes(value)
+
+
+def decode_proto_bytes(value: bytes | bytearray | str | None, field: str) -> bytes:
+    """Require protobuf bytes (or base64 text); throw a field-labelled error."""
+    if value is None:
+        raise ValueError(f"missing protobuf bytes field {field}")
+    if isinstance(value, (bytes, bytearray)):
+        return bytes(value)
     return base64_to_bytes(value)
 
 

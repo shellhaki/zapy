@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import re
 
+from zapy._protocol import defaults as _defaults
+
 _INT_PREFIX_RE = re.compile(r"\s*[+-]?\d+")
 _MAX_SAFE_INTEGER = 2**53 - 1
 
@@ -37,3 +39,11 @@ def get_login_identity(me_jid: str) -> dict[str, int]:
     if device is None or abs(device) > _MAX_SAFE_INTEGER or device < 0:
         raise ValueError(f"invalid device from {me_jid}")
     return {"username": username, "device": device}
+
+
+def parse_phone_jid(phone_number: str) -> str:
+    """Normalize a phone number to its ``<digits>@s.whatsapp.net`` JID."""
+    digits = "".join(char for char in phone_number if "0" <= char <= "9")
+    if not digits:
+        raise ValueError("phone number is empty after normalization")
+    return f"{digits}@{_defaults.HOST_DOMAIN}"

@@ -19,6 +19,8 @@ BOT_SERVER: str = "bot"
 DEVICE_BROWSER: str = "firefox"
 QR_INITIAL_TTL_MS: int = 60_000
 QR_ROTATION_TTL_MS: int = 20_000
+PAIRING_CODE_MAX_AGE_SECONDS: int = 180
+PAIRING_CODE_MAX_PRIMARY_HELLOS: int = 3
 
 # Verbatim from ``src/protocol/defaults.ts`` (the full ``WA_DEFAULTS`` table
 # lands with the protocol layer).
