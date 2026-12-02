@@ -38,6 +38,12 @@ Pinned upstream commit: `702fefc7de5cab0eedd43a24fbeb359caf6160ef` (zapo-js v1.1
 
 ## Open questions
 
+- L5 (in progress, phased commits): pairing crypto + credentials flow + QR flow +
+  store/signal slice landed; WaPairingFlow/WaQrFlow driving, WaShortcakeFlow,
+  WaAuthClient, companion-host, and the full QR handshake test still to come.
+  Builders used by pairing (`node/builders/*`) travel with their coordinator
+  layers; the two ack/iq-result builders needed by auth will be handled there.
+
 - L4 defers to consumer layers: `node/builders/*` (with coordinators/messages),
   `node/mex/*`, `node/usync.ts`, `node/WaMobileTcpSocket.ts` (non-goal: `WaMobile*`
   mobile flows), `transport/proxy.py`, `transport/wa-version-fetcher.py`,
