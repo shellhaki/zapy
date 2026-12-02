@@ -13,7 +13,7 @@ Pinned upstream commit: `702fefc7de5cab0eedd43a24fbeb359caf6160ef` (zapo-js v1.1
 | Node transport | `src/transport/node/**`, keepalive, `WaComms` | `zapy/_transport/node/`, keepalive, `comms.py`, `web_socket.py` | yes | yes | fake-server integration (connect+handshake+ping, keepalive, timeout) | L4 gate green: 98 tests pass, ruff clean, mypy strict clean; IQ round-trip, keepalive pings, and timeout proven against the live TS fake server |
 | Auth + pairing | `src/auth/**` | `zapy/_auth/` | yes | yes | fake-server QR pairing (pair-device → pair-success → 515) | L5 gate green: 138 unit tests pass, ruff clean, mypy strict clean; pairing/shortcake flows, auth client, and live QR handshake proven |
 | Stores | `src/store/**` | `zapy/_store/` | yes | yes | ported oracle suites (contracts, memory providers, cache, idle-ttl, locks, create-store) | L6 gate green: 204 tests pass (incl. 4 integration), ruff clean, mypy strict clean; all 16 contract domains, memory backends, locks, caches, noop stores, and the store factory ported |
-| Signal | `src/signal/**` | `zapy/_signal/` | no | no | no | L7 gate |
+| Signal | `src/signal/**` | `zapy/_signal/` | yes | yes | oracle vectors (session X3DH chains, sender-key KDF, cross-decrypt) | L7 gate green: 264 tests pass (incl. 4 integration), ruff clean, mypy strict clean; double-ratchet sessions, sender-key groups, registration, sync APIs ported and byte-identical to the oracle |
 | Messages | `src/message/**`, `client/messaging/**` | `zapy/_message/` | no | no | no | L8 gate |
 | Client + coordinators | `src/client/**` | `zapy/_client/` | no | no | no | L9 gate |
 | Facade | §6 target snippet | `zapy/client.py`, `events.py` | no | no | no | L10 gate |

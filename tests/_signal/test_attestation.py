@@ -61,9 +61,12 @@ def test_adv_account_and_device_signatures_verify() -> None:
         [ADV_PREFIX_ACCOUNT_SIGNATURE, details, identity_pub]
     )
     account_signature = xeddsa_sign(account_key_pair.priv_key, account_message)
-    assert verify_device_identity_account_signature(
-        details, account_signature, identity_pub, account_pub
-    ) is True
+    assert (
+        verify_device_identity_account_signature(
+            details, account_signature, identity_pub, account_pub
+        )
+        is True
+    )
     assert (
         verify_device_identity_account_signature(
             details, account_signature, identity_pub, account_pub, True
@@ -130,9 +133,7 @@ def test_key_index_list_signature_round_trip() -> None:
     list_details = _make_bytes(40, 13)
 
     signature = sign_key_index_list(list_details, account_key_pair)
-    assert verify_key_index_list_signature(
-        list_details, signature, account_pub
-    )
+    assert verify_key_index_list_signature(list_details, signature, account_pub)
 
     tampered = bytearray(list_details)
     tampered[0] ^= 0x01

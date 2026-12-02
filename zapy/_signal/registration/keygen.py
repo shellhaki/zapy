@@ -1,7 +1,8 @@
-"""Signal bootstrap key generation (mirrors ``src/signal/registration/``).
+"""Per-device registration keygen (mirrors ``registration/keygen.ts``).
 
-Only the registration-time pieces live here; the ratchet/sessions/sender
-keys land with layer 7. Synchronous: key generation is fast, no thread pool.
+Synchronous: key generation is fast, no thread pool. The TS originals are
+``async`` only for parity with its async crypto backend; the outputs are
+identical.
 """
 
 from __future__ import annotations
@@ -11,7 +12,6 @@ from zapy._crypto.core.random import random_int
 from zapy._crypto.core.xeddsa import xeddsa_sign
 from zapy._crypto.curves.x25519 import X25519
 from zapy._signal.types import PreKeyRecord, RegistrationInfo, SignedPreKeyRecord
-from zapy._store.contracts import WaPreKeyStore, WaSignalStore
 
 
 def generate_registration_id() -> int:
@@ -44,26 +44,3 @@ def generate_signed_pre_key(
     return SignedPreKeyRecord(
         key_id=key_id, key_pair=key_pair, signature=signature, uploaded=False
     )
-
-
-async def create_and_store_initial_keys(
-    signal_store: WaSignalStore, pre_key_store: WaPreKeyStore
-) -> dict[str, object]:
-    """Bootstrap a fresh Signal identity and persist it in order (no split state)."""
-    registration_info = generate_registration_info()
-    first_pre_key = generate_pre_key_pair(1)
-    signed_pre_key = generate_signed_pre_key(
-        1, registration_info.identity_key_pair.priv_key
-    )
-
-    await signal_store.set_registration_info(registration_info)
-    await signal_store.set_signed_pre_key(signed_pre_key)
-    # putPreKey (idempotent), not getOrGenSinglePreKey: a fixed-keyId generator
-    # collides with a stale keyId 1 and would spin forever inside getOrGen*.
-    await pre_key_store.put_pre_key(first_pre_key)
-
-    return {
-        "registrationInfo": registration_info,
-        "signedPreKey": signed_pre_key,
-        "firstPreKey": first_pre_key,
-    }
