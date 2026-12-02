@@ -9,7 +9,7 @@ Pinned upstream commit: `702fefc7de5cab0eedd43a24fbeb359caf6160ef` (zapo-js v1.1
 | Tooling | — | `pyproject.toml`, `scripts/`, `tools/gen_vectors/` | yes | smoke only | L0 gate green: pytest 1 passed, ruff clean, mypy strict clean, both generators produce output, tsx smoke dumps vectors |
 | Crypto core | `src/crypto/**` | `zapy/_crypto/` | yes | yes | `tests/vectors/crypto.json` (14 sections) | L1 gate green: 43 tests pass, ruff clean, mypy strict clean; vectors match incl. TS-recorded XEdDSA transcript interop |
 | Binary codec | `src/transport/binary/**` | `zapy/_transport/binary/` | yes | yes | `tests/vectors/codec_golden.json` (16 fixtures) | L2 gate green: 49 tests pass, ruff clean, mypy strict clean; all 16 TS fixtures byte-identical both directions |
-| Frame codec + Noise | `src/transport/noise/**` | `zapy/_transport/noise/` | no | no | no | L3 gate |
+| Frame codec + Noise | `src/transport/noise/**` | `zapy/_transport/noise/` | yes | yes | `tests/vectors/noise_handshake.json` (XX/IK/fallback/socket) | L3 gate green: 69 tests pass, ruff clean, mypy strict clean; XX/IK/fallback wire bytes + post-handshake probe ciphertexts byte-identical both directions |
 | Node transport | `src/transport/node/**`, keepalive, `WaComms` | `zapy/_transport/node/`, `keepalive.py`, `comms.py` | no | no | no | L4 gate |
 | Auth + pairing | `src/auth/**` | `zapy/_auth/` | no | no | no | L5 gate |
 | Stores | `src/store/**` | `zapy/stores/` | no | no | no | L6 gate |
@@ -37,6 +37,14 @@ Pinned upstream commit: `702fefc7de5cab0eedd43a24fbeb359caf6160ef` (zapo-js v1.1
   `_crypto.math.constants`, mirroring `constants.ts`.
 
 ## Open questions
+
+- `WaMobileClientPayload` (and its test) is intentionally not ported: it is
+  mobile-flow impersonation under the AGENTS.md non-goals (`WaMobile*`).
+- `WaNoiseSession.start` is a sync method returning an awaitable (instead of
+  `async def`) so its reset/setup prefix runs at call time like the TS
+  `async` method body runs synchronously to its first `await`. Found via the
+  `onSocketClosed`-before-start test; without this, `reset()` would wipe a
+  pre-set close error.
 
 - `gen_proto.py` normalizations need maintainer review: colliding top-level
   enum values are prefixed with their enum name, and 36 enums with non-zero

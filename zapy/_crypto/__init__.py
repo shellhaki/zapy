@@ -26,6 +26,7 @@ from zapy._crypto.core import (
     sha512,
     to_raw_pub_key,
     to_serialized_pub_key,
+    write_nonce_counter,
     xeddsa_sign,
     xeddsa_verify,
 )
@@ -58,6 +59,7 @@ __all__ = [
     "sha512",
     "to_raw_pub_key",
     "to_serialized_pub_key",
+    "write_nonce_counter",
     "xeddsa_sign",
     "xeddsa_verify",
 ]

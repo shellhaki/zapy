@@ -58,6 +58,18 @@ def concat_bytes(parts: Sequence[bytes | bytearray]) -> bytes:
     return b"".join(bytes(part) for part in parts)
 
 
+def int_to_bytes(byte_length: int, value: int) -> bytes:
+    """Encode a non-negative safe integer big-endian."""
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, int)
+        or value < 0
+        or value > 2**53 - 1
+    ):
+        raise ValueError(f"invalid integer value: {value}")
+    return bytes((value >> (8 * i)) & 0xFF for i in reversed(range(byte_length)))
+
+
 def uint8_timing_safe_equal(left: bytes | bytearray, right: bytes | bytearray) -> bool:
     """Constant-time equality for MAC/HMAC/signature comparison."""
     return hmac.compare_digest(bytes(left), bytes(right))

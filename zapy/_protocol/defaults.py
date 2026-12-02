@@ -16,3 +16,7 @@ MSGR_SERVER: str = "msgr"
 INTEROP_SERVER: str = "interop"
 NEWSLETTER_SERVER: str = "newsletter"
 BOT_SERVER: str = "bot"
+
+# Verbatim from ``src/protocol/defaults.ts`` (the full ``WA_DEFAULTS`` table
+# lands with the protocol layer).
+CONNECT_TIMEOUT_MS: int = 10_000
