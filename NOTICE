@@ -1,0 +1,9 @@
+# NOTICE
+
+`zapy` is a Python port of [`zapo`](https://github.com/vinikjkkj/zapo)
+(MIT, `zapo-js` v1.12.2), copyright (c) 2026 vinikjkkj <contact@vinicius.email>.
+
+Pinned upstream commit: `702fefc7de5cab0eedd43a24fbeb359caf6160ef`.
+
+Protocol behavior, constants, and flows are ported from that commit.
+See `AGENTS.md` and `spec/` for the porting spec.

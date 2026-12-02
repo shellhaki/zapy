@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# zapy sessions and credentials — never commit
+.zapy/
+*.sqlite
+*.sqlite-journal
+auth.json
+
+# Test and tool output
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+coverage.xml
+htmlcov/
