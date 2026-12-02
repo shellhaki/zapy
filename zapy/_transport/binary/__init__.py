@@ -23,8 +23,14 @@ from zapy._transport.binary.constants import (
     SINGLE_BYTE_TOKEN_MAP,
     STREAM_END,
 )
-from zapy._transport.binary.decoder import decode_binary_node, decode_binary_node_stanza
-from zapy._transport.binary.encoder import encode_binary_node, encode_binary_node_stanza
+from zapy._transport.binary.decoder import (
+    decode_binary_node,
+    decode_binary_node_stanza,
+)
+from zapy._transport.binary.encoder import (
+    encode_binary_node,
+    encode_binary_node_stanza,
+)
 from zapy._transport.binary.tokens import (
     DICTIONARIES,
     DICTIONARY_0_TOKENS,

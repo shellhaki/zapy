@@ -23,7 +23,7 @@
 
 ## 2. Source of truth
 
-1. **The TS source is the spec.** Local clone: `/Users/shellhaki/zapo` (read-only; never edit it). If it is missing, use `gh repo clone vinikjkkj/zapo`.
+1. **The TS source is the spec.** Local clone: a sibling `zapo` checkout (read-only; never edit it), overridable with `ZAPO_ORACLE`. If it is missing, use `gh repo clone vinikjkkj/zapo` next to the `zapy` checkout.
 2. **Pin the commit.** Record the exact commit hash you ported from at the top of `PORTING_STATUS.md`. Port from that commit only, even if upstream moves.
 3. The TS repo's own `AGENTS.md` describes its architecture and conventions. Read it first. Its mention of `wa-web/` and `wa-mob/` can be ignored: those bundles are not available to you, so **the TS code in `src/` is your oracle**.
 4. `spec/` is vendored protocol data and is **reused, not rewritten**:

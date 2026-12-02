@@ -1,10 +1,14 @@
 // Layer 1 golden vectors: runs the TS crypto oracle, dumps hex JSON.
 // Run with the oracle checkout as cwd so tsconfig path aliases resolve:
-//   cd /Users/shellhaki/zapo && npx tsx <repo>/tools/gen_vectors/crypto.mjs <out.json>
+//   cd <oracle> && npx tsx <repo>/tools/gen_vectors/crypto.mjs <out.json>
 // The oracle is read-only; this script only imports and prints.
 import { writeFileSync } from "node:fs";
 
-const ZAPO_SRC = process.env.ZAPO_SRC ?? "/Users/shellhaki/zapo/src";
+import { fileURLToPath } from "node:url";
+
+const ORACLE =
+  process.env.ZAPO_ORACLE ?? fileURLToPath(new URL("../../../zapo", import.meta.url));
+const ZAPO_SRC = process.env.ZAPO_SRC ?? `${ORACLE}/src`;
 const mod = (p) => import(`${ZAPO_SRC}/${p}`);
 
 const hex = (u8) => Buffer.from(u8).toString("hex");

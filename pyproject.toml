@@ -30,6 +30,9 @@ dev = [
 testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+markers = [
+    "integration: tests against the live TS fake server (needs node and the zapo oracle)",
+]
 
 [tool.ruff]
 target-version = "py310"

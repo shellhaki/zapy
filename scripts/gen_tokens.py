@@ -9,11 +9,19 @@ from __future__ import annotations
 
 import argparse
 import ast
+import os
 import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-ORACLE_TOKENS = Path("/Users/shellhaki/zapo/src/transport/binary/tokens.ts")
+
+
+def default_oracle() -> Path:
+    """TS oracle checkout: ``ZAPO_ORACLE`` or a sibling ``zapo`` directory."""
+    env = os.environ.get("ZAPO_ORACLE")
+    if env:
+        return Path(env)
+    return (ROOT / ".." / "zapo").resolve()
 
 LIST_NAMES = [
     "SINGLE_BYTE_TOKENS",
@@ -82,11 +90,21 @@ def render(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--tokens-ts", default=str(ORACLE_TOKENS))
+    parser.add_argument("--tokens-ts", default=None)
+    parser.add_argument("--oracle", default=None)
     parser.add_argument("--out", default=str(ROOT / "zapy" / "_transport" / "binary"))
     args = parser.parse_args()
 
-    source = Path(args.tokens_ts).read_text(encoding="utf-8")
+    oracle = Path(args.oracle) if args.oracle else default_oracle()
+    tokens_ts = Path(args.tokens_ts) if args.tokens_ts else (
+        oracle / "src" / "transport" / "binary" / "tokens.ts"
+    )
+    if not tokens_ts.is_file():
+        raise SystemExit(
+            f"TS oracle not found: {tokens_ts} "
+            "(clone zapo next to zapy, or set ZAPO_ORACLE)"
+        )
+    source = tokens_ts.read_text(encoding="utf-8")
     version, lists, dict_names = parse_tokens(source)
     if version != 3:
         raise SystemExit(f"unexpected DICT_VERSION: {version}")
@@ -100,8 +118,9 @@ def main() -> int:
 
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
-    package_doc = '"""Binary codec package (tokens are generated)."""\n'
-    (out_dir / "__init__.py").write_text(package_doc)
+    package_init = out_dir / "__init__.py"
+    if not package_init.exists():
+        package_init.write_text('"""Binary codec package (tokens are generated)."""\n')
     (out_dir / "tokens.py").write_text(
         render(version, lists, dict_names), encoding="utf-8"
     )

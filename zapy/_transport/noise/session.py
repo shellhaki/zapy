@@ -10,10 +10,10 @@ from __future__ import annotations
 
 import asyncio
 import inspect
-import logging
 from collections.abc import Awaitable, Callable
 
 from zapy._crypto.curves.x25519 import X25519
+from zapy._infra.log import Logger, get_logger
 from zapy._crypto.curves.types import SignalKeyPair
 from zapy._protocol import defaults as _defaults
 from zapy._proto import WAProto_pb2
@@ -27,9 +27,6 @@ from zapy._transport.noise.frame_codec import WaFrameCodec
 from zapy._transport.noise.handshake import WaNoiseHandshake
 from zapy._transport.noise.socket import WaNoiseSocket
 from zapy._transport.noise.types import WaNoiseConfig
-
-logger = logging.getLogger("zapy._transport.noise")
-
 
 async def _resolve_payload(
     payload: bytes
@@ -77,9 +74,14 @@ class WaNoiseSession:
     def __init__(
         self,
         send_wire: Callable[[bytes], Awaitable[None] | None],
+        logger: Logger | None = None,
         handshake_frame_timeout_ms: float | None = None,
     ) -> None:
         self._send_wire = send_wire
+        if logger is not None:
+            self._logger = logger
+        else:
+            self._logger = get_logger("zapy._transport.noise")
         self._handshake_frame_timeout_ms = (
             _defaults.CONNECT_TIMEOUT_MS
             if handshake_frame_timeout_ms is None
@@ -105,9 +107,9 @@ class WaNoiseSession:
         whose body runs synchronously up to its first ``await``.
         """
         self.reset()
-        logger.debug(
+        self._logger.debug(
             "noise session start",
-            extra={
+            {
                 "is_registered": config.is_registered,
                 "has_server_static_key": bool(config.server_static_key),
             },
@@ -134,7 +136,7 @@ class WaNoiseSession:
         self._trusted_root_ca = config.trusted_root_ca
 
         if config.server_static_key is not None and len(config.server_static_key) == 32:
-            logger.debug("noise session attempting resume handshake (IK)")
+            self._logger.debug("noise session attempting resume handshake (IK)")
             self._noise_socket = await self._resume_handshake(
                 bytes(config.server_static_key),
                 config.client_static_key_pair,
@@ -144,12 +146,12 @@ class WaNoiseSession:
                 verify_certificates,
             )
             await self._decode_buffered_post_handshake_frames()
-            logger.info(
-                "noise session established", extra={"mode": "resume_or_fallback"}
+            self._logger.info(
+                "noise session established", {"mode": "resume_or_fallback"}
             )
             return
 
-        logger.debug("noise session starting full handshake (XX)")
+        self._logger.debug("noise session starting full handshake (XX)")
         self._noise_socket = await self._full_handshake(
             config.client_static_key_pair,
             ephemeral_key_pair,
@@ -158,7 +160,7 @@ class WaNoiseSession:
             verify_certificates,
         )
         await self._decode_buffered_post_handshake_frames()
-        logger.info("noise session established", extra={"mode": "full"})
+        self._logger.info("noise session established", {"mode": "full"})
 
     async def encrypt_frame(self, frame: bytes | bytearray) -> bytes:
         """Encrypt and frame-encode one post-handshake frame, in send order."""
@@ -201,7 +203,7 @@ class WaNoiseSession:
             close_error = error
         else:
             close_error = ConnectionError("noise session socket closed")
-        logger.debug("noise session socket closed", extra={"message": str(close_error)})
+        self._logger.debug("noise session socket closed", {"message": str(close_error)})
         self._closed_error = close_error
         rejecter = self._handshake_rejecter
         if rejecter is not None:
@@ -211,7 +213,7 @@ class WaNoiseSession:
 
     def reset(self) -> None:
         """Drop all handshake and channel state."""
-        logger.log(5, "noise session reset")
+        self._logger.trace("noise session reset")
         self._frame_codec = None
         self._handshake_inbox = []
         self._handshake_inbox_head = 0
@@ -240,7 +242,7 @@ class WaNoiseSession:
         protocol_header: bytes,
         verify_certificates: bool,
     ) -> WaNoiseSocket:
-        logger.log(5, "noise full handshake: send client hello")
+        self._logger.trace("noise full handshake: send client hello")
         handshake = WaNoiseHandshake()
         handshake.start(_c.NOISE_XX_NAME, protocol_header)
         handshake.authenticate(ephemeral_key_pair.pub_key)
@@ -277,7 +279,7 @@ class WaNoiseSession:
         )
         if result[0] is not None:
             return result[0]
-        logger.debug("noise resume handshake fallback to XX")
+        self._logger.debug("noise resume handshake fallback to XX")
         return await self._resume_handshake_with_fallback(
             client_static_key_pair,
             ephemeral_key_pair,
@@ -295,7 +297,7 @@ class WaNoiseSession:
         payload: bytes,
         protocol_header: bytes,
     ) -> tuple[WaNoiseSocket | None, bytes | None]:
-        logger.log(5, "noise resume handshake: send IK client hello")
+        self._logger.trace("noise resume handshake: send IK client hello")
         if client_static_key_pair is None:
             raise ValueError("noise resume handshake requires a client static key pair")
         handshake = WaNoiseHandshake()
@@ -341,7 +343,7 @@ class WaNoiseSession:
         handshake.mix_into_key(dh2)
         handshake.decrypt(bytes(server_hello.payload))
         self._server_static_key = server_static_key
-        logger.debug("noise resume handshake successful without fallback")
+        self._logger.debug("noise resume handshake successful without fallback")
         return handshake.finish(), None
 
     async def _resume_handshake_with_fallback(
@@ -376,7 +378,7 @@ class WaNoiseSession:
         payload: bytes,
         verify_certificates: bool,
     ) -> WaNoiseSocket:
-        logger.log(5, "noise continue full handshake")
+        self._logger.trace("noise continue full handshake")
         parsed = WAProto_pb2.HandshakeMessage.FromString(server_hello_frame)
         if not parsed.HasField("serverHello"):
             raise ValueError("noise full handshake missing server hello fields")
@@ -403,7 +405,7 @@ class WaNoiseSession:
             verify_noise_certificate_chain(
                 certificate, server_static, self._trusted_root_ca
             )
-            logger.log(5, "noise certificate chain verified")
+            self._logger.trace("noise certificate chain verified")
         self._server_static_key = server_static
 
         encrypted_client_static = handshake.encrypt(client_static_key_pair.pub_key)
@@ -417,14 +419,14 @@ class WaNoiseSession:
             )
         ).SerializeToString()
         await self._send_handshake_frame(client_finish)
-        logger.log(5, "noise full handshake client finish sent")
+        self._logger.trace("noise full handshake client finish sent")
         return handshake.finish()
 
     async def _send_handshake_frame(self, frame: bytes) -> None:
         codec = self._frame_codec
         if codec is None:
             raise ValueError("noise frame codec is not initialized")
-        logger.log(5, "noise send handshake frame", extra={"byte_length": len(frame)})
+        self._logger.trace("noise send handshake frame", {"byte_length": len(frame)})
         result = self._send_wire(codec.encode_frame(frame))
         if inspect.isawaitable(result):
             await result
@@ -442,9 +444,9 @@ class WaNoiseSession:
             if self._handshake_inbox_head == len(self._handshake_inbox):
                 self._handshake_inbox = []
                 self._handshake_inbox_head = 0
-            logger.log(5, "noise handshake frame consumed from queue")
+            self._logger.trace("noise handshake frame consumed from queue")
             return frame
-        logger.log(5, "noise waiting handshake frame")
+        self._logger.trace("noise waiting handshake frame")
         loop = asyncio.get_running_loop()
         waiter: asyncio.Future[bytes] = loop.create_future()
 
@@ -471,9 +473,9 @@ class WaNoiseSession:
             self._handshake_inbox
         ):
             return
-        logger.debug(
+        self._logger.debug(
             "decoding buffered post-handshake frames",
-            extra={"count": len(self._handshake_inbox) - self._handshake_inbox_head},
+            {"count": len(self._handshake_inbox) - self._handshake_inbox_head},
         )
         frames = self._handshake_inbox[self._handshake_inbox_head :]
         if frames:

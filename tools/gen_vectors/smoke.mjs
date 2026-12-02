@@ -1,10 +1,15 @@
 // Layer-0 probe: proves the vector pipeline runs against the TS oracle.
 // Run with the oracle checkout as cwd so tsconfig path aliases resolve:
-//   cd /Users/shellhaki/zapo && npx tsx /Users/shellhaki/zapy/tools/gen_vectors/smoke.mjs <out.json>
+//   cd <oracle> && npx tsx <repo>/tools/gen_vectors/smoke.mjs <out.json>
 // The oracle is read-only; this script only imports and prints.
 import { writeFileSync } from "node:fs";
 
-const ZAPO_SRC = process.env.ZAPO_SRC ?? "/Users/shellhaki/zapo/src";
+import { fileURLToPath } from "node:url";
+
+const ORACLE =
+  process.env.ZAPO_ORACLE ??
+  fileURLToPath(new URL("../../../zapo", import.meta.url));
+const ZAPO_SRC = process.env.ZAPO_SRC ?? `${ORACLE}/src`;
 const { hkdfSplit } = await import(`${ZAPO_SRC}/crypto/core/hkdf.ts`);
 
 const hex = (u8) => Buffer.from(u8).toString("hex");

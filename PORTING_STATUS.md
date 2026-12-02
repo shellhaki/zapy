@@ -10,7 +10,7 @@ Pinned upstream commit: `702fefc7de5cab0eedd43a24fbeb359caf6160ef` (zapo-js v1.1
 | Crypto core | `src/crypto/**` | `zapy/_crypto/` | yes | yes | `tests/vectors/crypto.json` (14 sections) | L1 gate green: 43 tests pass, ruff clean, mypy strict clean; vectors match incl. TS-recorded XEdDSA transcript interop |
 | Binary codec | `src/transport/binary/**` | `zapy/_transport/binary/` | yes | yes | `tests/vectors/codec_golden.json` (16 fixtures) | L2 gate green: 49 tests pass, ruff clean, mypy strict clean; all 16 TS fixtures byte-identical both directions |
 | Frame codec + Noise | `src/transport/noise/**` | `zapy/_transport/noise/` | yes | yes | `tests/vectors/noise_handshake.json` (XX/IK/fallback/socket) | L3 gate green: 69 tests pass, ruff clean, mypy strict clean; XX/IK/fallback wire bytes + post-handshake probe ciphertexts byte-identical both directions |
-| Node transport | `src/transport/node/**`, keepalive, `WaComms` | `zapy/_transport/node/`, `keepalive.py`, `comms.py` | no | no | no | L4 gate |
+| Node transport | `src/transport/node/**`, keepalive, `WaComms` | `zapy/_transport/node/`, keepalive, `comms.py`, `web_socket.py` | yes | yes | fake-server integration (connect+handshake+ping, keepalive, timeout) | L4 gate green: 98 tests pass, ruff clean, mypy strict clean; IQ round-trip, keepalive pings, and timeout proven against the live TS fake server |
 | Auth + pairing | `src/auth/**` | `zapy/_auth/` | no | no | no | L5 gate |
 | Stores | `src/store/**` | `zapy/stores/` | no | no | no | L6 gate |
 | Signal | `src/signal/**` | `zapy/_signal/` | no | no | no | L7 gate |
@@ -37,6 +37,15 @@ Pinned upstream commit: `702fefc7de5cab0eedd43a24fbeb359caf6160ef` (zapo-js v1.1
   `_crypto.math.constants`, mirroring `constants.ts`.
 
 ## Open questions
+
+- L4 defers to consumer layers: `node/builders/*` (with coordinators/messages),
+  `node/mex/*`, `node/usync.ts`, `node/WaMobileTcpSocket.ts` (non-goal: `WaMobile*`
+  mobile flows), `transport/proxy.py`, `transport/wa-version-fetcher.py`,
+  `transport/stream/*` (with coordinators). Their TS tests travel with them.
+  `spec/version/version.json` is vendored for the payload builder now; a
+  `gen_version` script lands with the app-version layer if a conversion is needed.
+- CI runs integration tests against a fresh `zapo` clone at the pinned commit;
+  locally the oracle defaults to a sibling `zapo` checkout (`ZAPO_ORACLE` override).
 
 - `WaMobileClientPayload` (and its test) is intentionally not ported: it is
   mobile-flow impersonation under the AGENTS.md non-goals (`WaMobile*`).

@@ -17,7 +17,7 @@ jobs:
       - run: python scripts/gen_tokens.py && python scripts/gen_proto.py && git diff --exit-code -- zapy/
       - run: ruff check .
       - run: mypy
-      - run: pytest
+      - run: pytest -m "not integration"
 
   smoke-macos:
     runs-on: macos-latest
@@ -27,4 +27,25 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -e ".[dev]"
-      - run: pytest
+      - run: pytest -m "not integration"
+
+  integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: vinikjkkj/zapo
+          # Pinned in PORTING_STATUS.md; keep in sync.
+          ref: 702fefc7de5cab0eedd43a24fbeb359caf6160ef
+          path: zapo-oracle
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev]"
+      - run: npm install ws --no-save --no-audit --no-fund
+        working-directory: zapo-oracle/packages/fake-server
+      - run: ZAPO_ORACLE=$PWD/zapo-oracle pytest -m integration

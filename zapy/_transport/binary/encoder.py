@@ -10,6 +10,7 @@ from __future__ import annotations
 from zapy._protocol import defaults as _defaults
 from zapy._transport.binary import constants as _c
 from zapy._transport.types import BinaryNode
+from zapy._util.bytes import encode_utf8_text as _encode_utf8
 
 _PACKED_NONE = 0
 _PACKED_NIBBLE = 1
@@ -51,15 +52,6 @@ class _ByteWriter:
 
     def to_bytes(self) -> bytes:
         return bytes(self._buffer)
-
-
-def _encode_utf8(value: str) -> bytes:
-    try:
-        return value.encode("utf-8")
-    except UnicodeEncodeError:
-        return "".join(
-            "\ufffd" if 0xD800 <= ord(char) <= 0xDFFF else char for char in value
-        ).encode("utf-8")
 
 
 def _utf16_units(value: str) -> bytes:

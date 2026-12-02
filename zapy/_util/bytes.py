@@ -35,6 +35,40 @@ def bytes_to_base64_urlsafe(value: bytes | bytearray) -> str:
     return base64.urlsafe_b64encode(bytes(value)).rstrip(b"=").decode("ascii")
 
 
+def bytes_to_base64(value: bytes | bytearray) -> str:
+    """Encode as a standard padded base64 string."""
+    return base64.b64encode(bytes(value)).decode("ascii")
+
+
+def base64_to_bytes(value: str) -> bytes:
+    """Decode standard padded base64. Throws on bad length or characters."""
+    if len(value) == 0:
+        return b""
+    if len(value) % 4 != 0:
+        raise ValueError("base64 string length must be multiple of 4")
+    try:
+        return base64.b64decode(value, validate=True)
+    except binascii.Error:
+        raise ValueError("invalid base64 character") from None
+
+
+def base64_to_bytes_checked(value: str, field: str) -> bytes:
+    """Decode base64, throwing a field-labelled error on empty input."""
+    if not value:
+        raise ValueError(f"invalid base64 payload for {field}")
+    return base64_to_bytes(value)
+
+
+def encode_utf8_text(value: str) -> bytes:
+    """Encode as UTF-8, replacing lone surrogates with U+FFFD (``TextEncoder``)."""
+    try:
+        return value.encode("utf-8")
+    except UnicodeEncodeError:
+        return "".join(
+            "\ufffd" if 0xD800 <= ord(char) <= 0xDFFF else char for char in value
+        ).encode("utf-8")
+
+
 def decode_base64_url(value: str | None, field: str) -> bytes:
     """Decode base64url (padding restored). Throws on empty input."""
     if not value:

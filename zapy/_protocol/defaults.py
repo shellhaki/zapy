@@ -20,3 +20,12 @@ BOT_SERVER: str = "bot"
 # Verbatim from ``src/protocol/defaults.ts`` (the full ``WA_DEFAULTS`` table
 # lands with the protocol layer).
 CONNECT_TIMEOUT_MS: int = 10_000
+NODE_QUERY_TIMEOUT_MS: int = 15_000
+IQ_TIMEOUT_MS: int = 15_000
+HEALTH_CHECK_INTERVAL_MS: int = 15_000
+DEAD_SOCKET_TIMEOUT_MS: int = 20_000
+NOISE_RESUME_FAILURES_BEFORE_FULL_HANDSHAKE: int = 1
+CHAT_SOCKET_URLS: tuple[str, ...] = (
+    "wss://web.whatsapp.com/ws/chat",
+    "wss://web.whatsapp.com:5222/ws/chat",
+)

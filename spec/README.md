@@ -16,5 +16,5 @@ Human specs (hand-written, this task):
 - [purpose](purpose.md) — why this port exists, goals, non-goals, priorities
 - [plan](plan.md) — what gets ported, in what order, and how we know it is done
 
-Source of truth for both: `../AGENTS.md` and the TypeScript oracle at `/Users/shellhaki/zapo`.
+Source of truth for both: `../AGENTS.md` and the TypeScript oracle (a sibling `zapo` checkout, or `ZAPO_ORACLE`).
 Pinned upstream: `702fefc7de5cab0eedd43a24fbeb359caf6160ef` (`zapo-js` v1.12.2).

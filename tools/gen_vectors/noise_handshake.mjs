@@ -5,10 +5,14 @@
 // cipher probes. Equal probes prove transcript + key equality, since the
 // ciphertexts depend on the full chaining state.
 // Run with the oracle checkout as cwd:
-//   cd /Users/shellhaki/zapo && npx tsx <repo>/tools/gen_vectors/noise_handshake.mjs <out.json>
+//   cd <oracle> && npx tsx <repo>/tools/gen_vectors/noise_handshake.mjs <out.json>
 import { writeFileSync } from "node:fs";
 
-const ZAPO_SRC = process.env.ZAPO_SRC ?? "/Users/shellhaki/zapo/src";
+import { fileURLToPath } from "node:url";
+
+const ORACLE =
+  process.env.ZAPO_ORACLE ?? fileURLToPath(new URL("../../../zapo", import.meta.url));
+const ZAPO_SRC = process.env.ZAPO_SRC ?? `${ORACLE}/src`;
 const mod = (p) => import(`${ZAPO_SRC}/${p}`);
 
 const hex = (u8) => Buffer.from(u8).toString("hex");
