@@ -16,6 +16,9 @@ MSGR_SERVER: str = "msgr"
 INTEROP_SERVER: str = "interop"
 NEWSLETTER_SERVER: str = "newsletter"
 BOT_SERVER: str = "bot"
+DEVICE_BROWSER: str = "firefox"
+QR_INITIAL_TTL_MS: int = 60_000
+QR_ROTATION_TTL_MS: int = 20_000
 
 # Verbatim from ``src/protocol/defaults.ts`` (the full ``WA_DEFAULTS`` table
 # lands with the protocol layer).

@@ -23,3 +23,12 @@ class SignedPreKeyRecord:
     key_pair: SignalKeyPair
     signature: bytes
     uploaded: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class PreKeyRecord:
+    """One-time pre-key record."""
+
+    key_id: int
+    key_pair: SignalKeyPair
+    uploaded: bool = False

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 
 
 def to_error(value: object) -> Exception:
@@ -31,3 +32,18 @@ def normalize_non_negative_integer(value: object, fallback: int) -> int:
     if not math.isfinite(value):
         return fallback
     return max(0, math.trunc(value))
+
+
+_DIGITS_ONLY_RE = re.compile(r"^[0-9]+$")
+
+
+def parse_optional_int(value: str | None) -> int | None:
+    """Parse an all-digit string to int; empty/missing/non-digit → None."""
+    if not value:
+        return None
+    if not _DIGITS_ONLY_RE.match(value):
+        return None
+    parsed = int(value, 10)
+    if abs(parsed) > 2**53 - 1:
+        return None
+    return parsed
