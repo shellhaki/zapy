@@ -12,7 +12,7 @@ Pinned upstream commit: `702fefc7de5cab0eedd43a24fbeb359caf6160ef` (zapo-js v1.1
 | Frame codec + Noise | `src/transport/noise/**` | `zapy/_transport/noise/` | yes | yes | `tests/vectors/noise_handshake.json` (XX/IK/fallback/socket) | L3 gate green: 69 tests pass, ruff clean, mypy strict clean; XX/IK/fallback wire bytes + post-handshake probe ciphertexts byte-identical both directions |
 | Node transport | `src/transport/node/**`, keepalive, `WaComms` | `zapy/_transport/node/`, keepalive, `comms.py`, `web_socket.py` | yes | yes | fake-server integration (connect+handshake+ping, keepalive, timeout) | L4 gate green: 98 tests pass, ruff clean, mypy strict clean; IQ round-trip, keepalive pings, and timeout proven against the live TS fake server |
 | Auth + pairing | `src/auth/**` | `zapy/_auth/` | yes | yes | fake-server QR pairing (pair-device → pair-success → 515) | L5 gate green: 138 unit tests pass, ruff clean, mypy strict clean; pairing/shortcake flows, auth client, and live QR handshake proven |
-| Stores | `src/store/**` | `zapy/stores/` | no | no | no | L6 gate |
+| Stores | `src/store/**` | `zapy/_store/` | yes | yes | ported oracle suites (contracts, memory providers, cache, idle-ttl, locks, create-store) | L6 gate green: 204 tests pass (incl. 4 integration), ruff clean, mypy strict clean; all 16 contract domains, memory backends, locks, caches, noop stores, and the store factory ported |
 | Signal | `src/signal/**` | `zapy/_signal/` | no | no | no | L7 gate |
 | Messages | `src/message/**`, `client/messaging/**` | `zapy/_message/` | no | no | no | L8 gate |
 | Client + coordinators | `src/client/**` | `zapy/_client/` | no | no | no | L9 gate |

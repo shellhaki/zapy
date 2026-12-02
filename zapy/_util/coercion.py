@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 _MAX_SAFE_INTEGER = 2**53 - 1
 
 
@@ -11,7 +13,12 @@ def resolve_optional_positive(value: int | float | None, name: str) -> int | Non
         return None
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError(f"{name} must be a positive safe integer")
-    if abs(value) > _MAX_SAFE_INTEGER or int(value) != value or value <= 0:
+    if (
+        not math.isfinite(value)
+        or int(value) != value
+        or abs(value) > _MAX_SAFE_INTEGER
+        or value <= 0
+    ):
         raise ValueError(f"{name} must be a positive safe integer")
     return int(value)
 
