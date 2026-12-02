@@ -7,7 +7,7 @@ Pinned upstream commit: `702fefc7de5cab0eedd43a24fbeb359caf6160ef` (zapo-js v1.1
 | Module | TS path | Py path | Ported | Tests ported | Vectors | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
 | Tooling | — | `pyproject.toml`, `scripts/`, `tools/gen_vectors/` | yes | smoke only | L0 gate green: pytest 1 passed, ruff clean, mypy strict clean, both generators produce output, tsx smoke dumps vectors |
-| Crypto core | `src/crypto/**` | `zapy/_crypto/` | no | no | no | L1 gate |
+| Crypto core | `src/crypto/**` | `zapy/_crypto/` | yes | yes | `tests/vectors/crypto.json` (14 sections) | L1 gate green: 43 tests pass, ruff clean, mypy strict clean; vectors match incl. TS-recorded XEdDSA transcript interop |
 | Binary codec | `src/transport/binary/**` | `zapy/_transport/binary/` | tokens generated only | no | no | L2 gate |
 | Frame codec + Noise | `src/transport/noise/**` | `zapy/_transport/noise/` | no | no | no | L3 gate |
 | Node transport | `src/transport/node/**`, keepalive, `WaComms` | `zapy/_transport/node/`, `keepalive.py`, `comms.py` | no | no | no | L4 gate |
@@ -22,7 +22,19 @@ Pinned upstream commit: `702fefc7de5cab0eedd43a24fbeb359caf6160ef` (zapo-js v1.1
 
 ## Deviations
 
-None yet.
+- `zapy/_crypto/core/nonce.py`: `write_nonce_counter` requires a plain `int`
+  in uint32 range (`ValueError` otherwise); TS coerces via `>>>`. Protocol
+  callers always pass counters.
+- `zapy/_crypto/core/random.py`: sync `random_fill`/`random_int`/`random_bytes`
+  instead of TS `random*Async` (same order of operations, no thread pool).
+- `zapy/_crypto/core/xeddsa.py`: clamps a copy of the private key; TS mutates
+  the caller's buffer in place (`bytes` are immutable). Signature bytes match.
+- Error mapping: TS `throw new Error(msg)` becomes `ValueError(msg)` with the
+  message text preserved (one deliberate exception: GCM auth failure raises
+  `cryptography.exceptions.InvalidTag`, which carries no message).
+- `zapy/_crypto/math/prime.py`: extra leaf module holding `FIELD_P`/`GROUP_L`
+  to avoid a `constants`↔`fe` import cycle; values re-exported from
+  `_crypto.math.constants`, mirroring `constants.ts`.
 
 ## Open questions
 
