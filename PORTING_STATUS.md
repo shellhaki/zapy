@@ -8,7 +8,7 @@ Pinned upstream commit: `702fefc7de5cab0eedd43a24fbeb359caf6160ef` (zapo-js v1.1
 | --- | --- | --- | --- | --- | --- | --- |
 | Tooling | — | `pyproject.toml`, `scripts/`, `tools/gen_vectors/` | yes | smoke only | L0 gate green: pytest 1 passed, ruff clean, mypy strict clean, both generators produce output, tsx smoke dumps vectors |
 | Crypto core | `src/crypto/**` | `zapy/_crypto/` | yes | yes | `tests/vectors/crypto.json` (14 sections) | L1 gate green: 43 tests pass, ruff clean, mypy strict clean; vectors match incl. TS-recorded XEdDSA transcript interop |
-| Binary codec | `src/transport/binary/**` | `zapy/_transport/binary/` | tokens generated only | no | no | L2 gate |
+| Binary codec | `src/transport/binary/**` | `zapy/_transport/binary/` | yes | yes | `tests/vectors/codec_golden.json` (16 fixtures) | L2 gate green: 49 tests pass, ruff clean, mypy strict clean; all 16 TS fixtures byte-identical both directions |
 | Frame codec + Noise | `src/transport/noise/**` | `zapy/_transport/noise/` | no | no | no | L3 gate |
 | Node transport | `src/transport/node/**`, keepalive, `WaComms` | `zapy/_transport/node/`, `keepalive.py`, `comms.py` | no | no | no | L4 gate |
 | Auth + pairing | `src/auth/**` | `zapy/_auth/` | no | no | no | L5 gate |
@@ -47,7 +47,8 @@ Pinned upstream commit: `702fefc7de5cab0eedd43a24fbeb359caf6160ef` (zapo-js v1.1
 - Authoritative token table sizes at the pinned commit are 235/256 (the survey
   said 234/255 from code reading; the runtime settles it). L2 derives code
   ranges from the real tables, not the survey.
-- Packed-string length semantics for non-BMP input: TS uses UTF-16 `length`/`charCodeAt`; Python `len()` counts code points. A `# DEVIATION:` decision is due when L2 vectors cover it.
+- Packed-string length semantics (resolved in L2, no deviation): the encoder classifies and packs on UTF-16 code units exactly like TS (`charCodeAt`/UTF-16 `length`); UTF-8 encoding replaces lone surrogates with U+FFFD like `TextEncoder`. Golden vectors (nibble/hex packing) pass byte-identical.
+- Structural note: L2 added `zapy/_protocol/defaults.py` (server names only; full `WA_DEFAULTS` lands with the protocol layer) and `zapy/_transport/types.py` (`BinaryNode`), mirroring `src/protocol/` and `src/transport/types.ts`.
 - `nativeBackend` scope: TS resolves an optional NAPI/WASM accelerator; Python ports pure-Python (`cryptography` + stdlib) only. No behavior is owed to the env-var matrix.
 - TS ships no Noise handshake vectors and sessions use fresh ephemeral keys, so a fixed-key vector generator must be written for L3.
 
