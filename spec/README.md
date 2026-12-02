@@ -2,7 +2,7 @@
 
 Author: shellhaki
 
-This directory holds the human specs for the `zapo-js` (TypeScript) → `zapy` (Python) port.
+This directory holds the human specs for `zapy`.
 It does not replace the vendored protocol data described in `AGENTS.md` §2.4.
 
 Vendored data (generated, not hand-written) will live here as it lands:

@@ -2,18 +2,17 @@
 
 Author: shellhaki
 Status: spec
-Upstream: `zapo-js` v1.12.2 at `702fefc7de5cab0eedd43a24fbeb359caf6160ef`
 
 ## What this is
 
-`zapy` is a Python port of [`zapo`](https://github.com/vinikjkkj/zapo) (TypeScript, MIT).
-It speaks the WhatsApp Web protocol exactly like `zapo-js`, through a Python-native API.
+`zapy` is a WhatsApp Web client library for Python, built for ease and performance.
+It offers a simple `asyncio` API so a developer wiring up an AI agent can send
+and receive messages in under 10 lines.
 
-## Why port it
+## Why it exists
 
-Python developers building AI agents have no faithful WhatsApp Web library.
-They should send and receive messages in under 10 lines, without dropping
-into TypeScript idioms or a second runtime.
+Python developers building AI agents need a WhatsApp client that feels native:
+no second runtime, no leaked foreign idioms, fast enough to stay out of the way.
 
 ## Priorities, in order
 
@@ -56,3 +55,9 @@ Unofficial implementation of a Meta-owned protocol. The README must warn about
 account-ban risk and recommend a dedicated number. No spam, bulk unsolicited
 messaging, scraping, or abuse-control evasion features. No credentials, session
 files, QR codes, phone numbers, or message content in git.
+
+## Lineage
+
+Protocol behavior is developed against the `zapo-js` v1.12.2 implementation
+(commit `702fefc7de5cab0eedd43a24fbeb359caf6160ef`). See `NOTICE`, `AGENTS.md`,
+and `spec/plan.md` for the porting details.
