@@ -1,9 +1,4 @@
-"""Missing-prekey bundle fetch (mirrors ``SignalMissingPreKeysSyncApi``).
-
-TEMPORARY (sibling layers not yet ported): ``_split_jid`` and ``_to_user_jid``
-below are verbatim ports of the matching ``src/protocol/jid.ts`` pieces. They
-move to their canonical module once that lands.
-"""
+"""Missing-prekey bundle fetch (mirrors ``SignalMissingPreKeysSyncApi``)."""
 
 from __future__ import annotations
 
@@ -11,7 +6,8 @@ from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 
 from zapy._infra.log import Logger
-from zapy._protocol import defaults as _defaults
+from zapy._protocol.jid import split_jid as _split_jid
+from zapy._protocol.jid import to_user_jid as _to_user_jid
 from zapy._protocol.nodes import WA_NODE_TAGS
 from zapy._signal.api.codec import (
     decode_exact_length,
@@ -36,8 +32,6 @@ from zapy._transport.types import BinaryNode
 
 QueryFn = Callable[[BinaryNode, float | None], Awaitable[BinaryNode]]
 
-_HOSTED_SERVER: str = "hosted"
-_HOSTED_LID_SERVER: str = "hosted.lid"
 _SIGNAL_FETCH_KEY_BUNDLES_TIMEOUT_MS: float = 20_000
 
 __all__ = [
@@ -49,59 +43,6 @@ __all__ = [
     "SignalMissingPreKeysUserResult",
     "SignalMissingPreKeysSyncApi",
 ]
-
-
-def _find_at_index(jid: str) -> int:
-    """Index of ``@``, throwing on malformed JIDs."""
-    at_index = jid.find("@")
-    if at_index < 1 or at_index >= len(jid) - 1:
-        raise ValueError(f"invalid jid: {jid}")
-    return at_index
-
-
-def _split_jid(jid: str) -> tuple[str, str]:
-    """Split a JID into ``(user, server)`` parts."""
-    at_index = _find_at_index(jid)
-    return (jid[:at_index], jid[at_index + 1 :])
-
-
-def _parse_signal_address_parts(jid: str) -> tuple[str, str, int]:
-    """Parse a JID into ``(user, server, device)``; ``device`` is ``0`` when absent."""
-    at_index = _find_at_index(jid)
-    colon_index = jid.find(":")
-    server = jid[at_index + 1 :]
-    if colon_index == -1 or colon_index > at_index:
-        return (jid[:at_index], server, 0)
-    if colon_index >= at_index - 1:
-        raise ValueError(f"invalid jid device: {jid}")
-    device = 0
-    for char in jid[colon_index + 1 : at_index]:
-        if char < "0" or char > "9":
-            raise ValueError(f"invalid jid device: {jid}")
-        device = device * 10 + (ord(char) - 48)
-        if device > 2**53 - 1:
-            raise ValueError(f"invalid jid device: {jid}")
-    return (jid[:colon_index], server, device)
-
-
-def _to_user_jid(jid: str, canonicalize_signal_server: bool = False) -> str:
-    """Strip the ``:device`` segment, optionally canonicalizing hosted servers."""
-    at_index = jid.find("@")
-    if at_index >= 1 and at_index < len(jid) - 1:
-        colon_index = jid.find(":")
-        server = jid[at_index + 1 :]
-        hosted = server == _HOSTED_SERVER or server == _HOSTED_LID_SERVER
-        if (colon_index == -1 or colon_index > at_index) and not (
-            canonicalize_signal_server and hosted
-        ):
-            return jid
-    user, server, _ = _parse_signal_address_parts(jid)
-    if canonicalize_signal_server:
-        if server == _HOSTED_SERVER:
-            server = _defaults.HOST_DOMAIN
-        elif server == _HOSTED_LID_SERVER:
-            server = "lid"
-    return f"{user}@{server}"
 
 
 def _parse_js_int(text: str) -> int | None:
@@ -225,7 +166,7 @@ class SignalMissingPreKeysSyncApi:
             user_jid = user_node.attrs.get("jid")
             if not user_jid:
                 continue
-            canonical_user_jid = _to_user_jid(user_jid, canonicalize_signal_server=True)
+            canonical_user_jid = _to_user_jid(user_jid, canonicalize=True)
 
             user_error_node = find_node_child(user_node, WA_NODE_TAGS["ERROR"])
             if user_error_node is not None:
@@ -265,7 +206,7 @@ class SignalMissingPreKeysSyncApi:
             hit = parsed_by_jid.get(target.user_jid)
             if hit is None:
                 hit = parsed_by_canonical_jid.get(
-                    _to_user_jid(target.user_jid, canonicalize_signal_server=True)
+                    _to_user_jid(target.user_jid, canonicalize=True)
                 )
             if hit is None:
                 hit = SignalMissingPreKeysUserError(

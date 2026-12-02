@@ -15,7 +15,7 @@ Pinned upstream commit: `702fefc7de5cab0eedd43a24fbeb359caf6160ef` (zapo-js v1.1
 | Stores | `src/store/**` | `zapy/_store/` | yes | yes | ported oracle suites (contracts, memory providers, cache, idle-ttl, locks, create-store) | L6 gate green: 204 tests pass (incl. 4 integration), ruff clean, mypy strict clean; all 16 contract domains, memory backends, locks, caches, noop stores, and the store factory ported |
 | Signal | `src/signal/**` | `zapy/_signal/` | yes | yes | oracle vectors (session X3DH chains, sender-key KDF, cross-decrypt) | L7 gate green: 264 tests pass (incl. 4 integration), ruff clean, mypy strict clean; double-ratchet sessions, sender-key groups, registration, sync APIs ported and byte-identical to the oracle |
 | Messages | `src/message/**`, `client/messaging/**` | `zapy/_message/` | yes | yes | ported oracle suites (crypto, encode, kinds, primitives, link-preview, client, messaging) | L8 gate green: 585 tests pass (incl. 4 integration), ruff clean, mypy strict clean; message crypto/encode/kinds/primitives/link-preview/client/messaging ported |
-| Client + coordinators | `src/client/**` | `zapy/_client/` | no | no | no | L9 gate |
+| Client + coordinators | `src/client/**` | `zapy/_client/` | yes | yes | ported oracle suites (coordinators, events, newsletter, persistence, plugins, tokens, builders) | L9 gate green: 1053 tests pass (incl. 4 integration), ruff clean, mypy strict clean; WaClient, connection manager, 20 coordinators, events, newsletter, persistence, plugins, tokens ported (WaMobile* excluded as non-goal) |
 | Facade | §6 target snippet | `zapy/client.py`, `events.py` | no | no | no | L10 gate |
 | Media | `src/media/**` | `zapy/_media/` | no | no | no | L11 gate |
 | App-state, groups, newsletters, privacy, profile, presence, status | `src/appstate/**`, coordinators | `zapy/_appstate/`, coordinators | no | no | no | L12 gate |
@@ -49,6 +49,18 @@ Pinned upstream commit: `702fefc7de5cab0eedd43a24fbeb359caf6160ef` (zapo-js v1.1
   their leaf modules (e.g. `zapy._store.contracts.device_list`), never from
   the `zapy._store.contracts` package `__init__`, or the
   store→auth→signal→store cycle breaks isolated test collection.
+- `zapy/_retry/` (landed in L9): full `src/retry/*` port (codec, parse,
+  reason, replay service, outbound tracker) wired into the retry
+  coordinator's resend path; the coordinator keeps its own record dialect
+  internally and converts at the resend boundary. The tracker tolerates
+  sync or async store getters (the memory store's are sync).
+- `zapy/_protocol/jid.py` (landed in L9): canonical JID helpers
+  (`parse_signal_address_from_jid`, `to_user_jid`, `normalize_device_jid`,
+  `normalize_recipient_jid`, `is_*_jid`, canonicalization); the signal
+  session package and api modules import them instead of local copies.
+- `zapy/_protocol/message.py` + `zapy/_transport/wa_version_fetcher.py`
+  (landed in L9): stanza vocabularies/nack codes and the sw.js/Android
+  version scrapers (injectable fetch, no network in tests).
 
 ## Open questions
 

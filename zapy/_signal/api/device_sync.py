@@ -1,11 +1,10 @@
 """Device-list and LID-mapping sync over usync (mirrors ``SignalDeviceSyncApi``).
 
-TEMPORARY (sibling layers not yet ported): the ``_``-prefixed JID helpers,
-usync IQ builders, SID generator, protocol-error logger and ``_PromiseDedup``
-below are verbatim ports of ``src/protocol/jid.ts``,
-``src/transport/node/builders/usync.ts``, ``src/transport/node/usync.ts`` and
-``src/infra/perf/PromiseDedup.ts``. They move to their canonical modules once
-those land; the call sites already match the canonical shapes.
+JID helpers now come from :mod:`zapy._protocol.jid`; usync IQ builders, the
+SID generator, the protocol-error logger and ``_PromiseDedup`` below are
+verbatim ports of ``src/transport/node/builders/usync.ts``,
+``src/transport/node/usync.ts`` and ``src/infra/perf/PromiseDedup.ts``. They
+move to their canonical modules once those land.
 """
 
 from __future__ import annotations
@@ -18,7 +17,13 @@ from typing import Any, Literal, TypeVar, cast
 
 from zapy._infra.log import Logger
 from zapy._protocol import defaults as _defaults
-from zapy._protocol.jid import parse_phone_jid
+from zapy._protocol.jid import (
+    is_lid_jid as _is_lid_jid,
+    is_user_jid as _is_user_jid,
+    parse_phone_jid,
+    split_jid as _split_jid,
+    to_user_jid as _to_user_jid,
+)
 from zapy._protocol.nodes import WA_IQ_TYPES, WA_NODE_TAGS, WA_XMLNS
 from zapy._store.contracts.device_list import WaDeviceListStore
 from zapy._store.contracts.device_list import WaDeviceListSnapshot
@@ -36,10 +41,6 @@ T = TypeVar("T")
 
 QueryFn = Callable[[BinaryNode, float | None], Awaitable[BinaryNode]]
 
-_LID_SERVER: str = "lid"
-_HOSTED_SERVER: str = "hosted"
-_HOSTED_LID_SERVER: str = "hosted.lid"
-_HOSTED_DEVICE_ID: int = 99
 _SIGNAL_FETCH_KEY_BUNDLES_TIMEOUT_MS: float = 20_000
 
 _USYNC_CONTEXT_INTERACTIVE: str = "interactive"
@@ -73,95 +74,6 @@ def _parse_js_int(text: str) -> int | None:
     return value if abs(value) <= 2**53 - 1 else None
 
 
-def _is_jid_type(jid: str, server: str) -> bool:
-    """Whether ``jid`` has exactly the ``user@server`` shape (single ``@``)."""
-    at_index = len(jid) - len(server) - 1
-    if at_index < 1 or not jid.endswith(server) or jid[at_index] != "@":
-        return False
-    return "@" not in jid[:at_index]
-
-
-def _is_lid_jid(jid: str) -> bool:
-    """Whether ``jid`` is in the ``@lid`` server."""
-    return _is_jid_type(jid, _LID_SERVER)
-
-
-def _is_user_jid(jid: str) -> bool:
-    """Whether ``jid`` is a phone-number user JID."""
-    return _is_jid_type(jid, _defaults.HOST_DOMAIN)
-
-
-def _find_at_index(jid: str) -> int:
-    """Index of ``@``, throwing on malformed JIDs."""
-    at_index = jid.find("@")
-    if at_index < 1 or at_index >= len(jid) - 1:
-        raise ValueError(f"invalid jid: {jid}")
-    return at_index
-
-
-def _split_jid(jid: str) -> tuple[str, str]:
-    """Split a JID into ``(user, server)`` parts."""
-    at_index = _find_at_index(jid)
-    return (jid[:at_index], jid[at_index + 1 :])
-
-
-def _canonicalize_signal_server(server: str, host_domain: str) -> str:
-    """Map hosted-account server variants back to their canonical server."""
-    if server == _HOSTED_SERVER:
-        return host_domain
-    if server == _HOSTED_LID_SERVER:
-        return _LID_SERVER
-    return server
-
-
-def _to_user_jid(
-    jid: str, canonicalize_signal_server: bool = False, host_domain: str | None = None
-) -> str:
-    """Strip the ``:device`` segment, optionally canonicalizing hosted servers."""
-    host = host_domain if host_domain is not None else _defaults.HOST_DOMAIN
-    at_index = jid.find("@")
-    if at_index >= 1 and at_index < len(jid) - 1:
-        colon_index = jid.find(":")
-        server = jid[at_index + 1 :]
-        hosted = server == _HOSTED_SERVER or server == _HOSTED_LID_SERVER
-        if (colon_index == -1 or colon_index > at_index) and not (
-            canonicalize_signal_server and hosted
-        ):
-            return jid
-    address = _parse_signal_address_parts(jid)
-    base_server = address[1]
-    server = (
-        _canonicalize_signal_server(base_server, host)
-        if canonicalize_signal_server
-        else base_server
-    )
-    return f"{address[0]}@{server}"
-
-
-def _parse_signal_address_parts(jid: str) -> tuple[str, str, int]:
-    """Parse a JID into ``(user, server, device)``; ``device`` is ``0`` when absent."""
-    at_index = _find_at_index(jid)
-    colon_index = jid.find(":")
-    server = jid[at_index + 1 :]
-    if colon_index == -1 or colon_index > at_index:
-        return (jid[:at_index], server, 0)
-    if colon_index >= at_index - 1:
-        raise ValueError(f"invalid jid device: {jid}")
-    device = 0
-    for char in jid[colon_index + 1 : at_index]:
-        if char < "0" or char > "9":
-            raise ValueError(f"invalid jid device: {jid}")
-        device = device * 10 + (ord(char) - 48)
-        if device > 2**53 - 1:
-            raise ValueError(f"invalid jid device: {jid}")
-    return (jid[:colon_index], server, device)
-
-
-def _is_hosted_device_id(device_id: int) -> bool:
-    """Whether ``device_id`` is the WhatsApp hosted-device id."""
-    return device_id == _HOSTED_DEVICE_ID
-
-
 def _build_device_jid(
     user: str,
     normalized_server: str,
@@ -171,14 +83,15 @@ def _build_device_jid(
 ) -> str:
     """Build a device JID from its parts, preserving the hosted variant."""
     if is_hosted:
-        if not _is_hosted_device_id(device_id):
+        if device_id != _defaults.HOSTED_DEVICE_ID:
             return f"{user}:{device_id}@{normalized_server}"
         hosted_server = (
-            _HOSTED_LID_SERVER
-            if raw_server == _HOSTED_LID_SERVER or normalized_server == _LID_SERVER
-            else _HOSTED_SERVER
+            _defaults.HOSTED_LID_SERVER
+            if raw_server == _defaults.HOSTED_LID_SERVER
+            or normalized_server == _defaults.LID_SERVER
+            else _defaults.HOSTED_SERVER
         )
-        return f"{user}:{_HOSTED_DEVICE_ID}@{hosted_server}"
+        return f"{user}:{_defaults.HOSTED_DEVICE_ID}@{hosted_server}"
     if device_id == 0:
         return f"{user}@{normalized_server}"
     return f"{user}:{device_id}@{normalized_server}"
@@ -970,7 +883,7 @@ class SignalDeviceSyncApi:
             device_id = _parse_js_int(device_node.attrs.get("id", ""))
             if device_id is None or device_id < 0 or abs(device_id) > 2**53 - 1:
                 continue
-            is_hosted = _is_hosted_device_id(device_id) or (
+            is_hosted = device_id == _defaults.HOSTED_DEVICE_ID or (
                 device_node.attrs.get("is_hosted") == "true"
             )
             device_jid = _build_device_jid(
@@ -986,7 +899,7 @@ class SignalDeviceSyncApi:
         dedup: set[str] = set()
         for jid in user_jids:
             normalized_jid = _to_user_jid(
-                jid, canonicalize_signal_server=True, host_domain=self._host_domain
+                jid, canonicalize=True, host_domain=self._host_domain
             )
             if normalized_jid in dedup:
                 continue
@@ -997,8 +910,6 @@ class SignalDeviceSyncApi:
     def _try_normalize_user_jid(self, jid: str) -> str | None:
         """Canonicalize a user JID, returning ``None`` for malformed input."""
         try:
-            return _to_user_jid(
-                jid, canonicalize_signal_server=True, host_domain=self._host_domain
-            )
+            return _to_user_jid(jid, canonicalize=True, host_domain=self._host_domain)
         except ValueError:
             return None

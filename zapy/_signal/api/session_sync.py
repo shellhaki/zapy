@@ -1,9 +1,4 @@
-"""Per-device pre-key bundle fetch for session setup (mirrors ``SignalSessionSyncApi``).
-
-TEMPORARY (sibling layers not yet ported): ``_canonicalize_signal_jid`` below
-is a verbatim port of the matching ``src/protocol/jid.ts`` piece. It moves to
-its canonical module once that lands.
-"""
+"""Per-device pre-key bundle fetch (mirrors ``SignalSessionSyncApi``)."""
 
 from __future__ import annotations
 
@@ -12,6 +7,12 @@ from dataclasses import dataclass
 
 from zapy._infra.log import Logger
 from zapy._protocol import defaults as _defaults
+from zapy._protocol.jid import (
+    canonicalize_signal_jid as _canonicalize_signal_jid,
+)
+from zapy._protocol.jid import (
+    parse_signal_address_from_jid as _parse_signal_address_parts,
+)
 from zapy._protocol.nodes import WA_IQ_TYPES, WA_NODE_TAGS, WA_XMLNS
 from zapy._signal.api.codec import (
     decode_exact_length,
@@ -29,51 +30,13 @@ from zapy._transport.types import BinaryNode
 
 QueryFn = Callable[[BinaryNode, float | None], Awaitable[BinaryNode]]
 
-_LID_SERVER: str = "lid"
-_HOSTED_SERVER: str = "hosted"
-_HOSTED_LID_SERVER: str = "hosted.lid"
 _SIGNAL_FETCH_KEY_BUNDLES_TIMEOUT_MS: float = 20_000
 
 
 def _parse_signal_address_from_jid(jid: str) -> SignalAddress:
-    """Parse a JID into a ``(user, server, device)`` Signal address."""
-    at_index = jid.find("@")
-    if at_index < 1 or at_index >= len(jid) - 1:
-        raise ValueError(f"invalid jid: {jid}")
-    colon_index = jid.find(":")
-    server = jid[at_index + 1 :]
-    if colon_index == -1 or colon_index > at_index:
-        return SignalAddress(user=jid[:at_index], server=server, device=0)
-    if colon_index >= at_index - 1:
-        raise ValueError(f"invalid jid device: {jid}")
-    device = 0
-    for char in jid[colon_index + 1 : at_index]:
-        if char < "0" or char > "9":
-            raise ValueError(f"invalid jid device: {jid}")
-        device = device * 10 + (ord(char) - 48)
-        if device > 2**53 - 1:
-            raise ValueError(f"invalid jid device: {jid}")
-    return SignalAddress(user=jid[:colon_index], server=server, device=device)
-
-
-def _canonicalize_signal_server(server: str, host_domain: str) -> str:
-    """Map hosted-account server variants back to their canonical server."""
-    if server == _HOSTED_SERVER:
-        return host_domain
-    if server == _HOSTED_LID_SERVER:
-        return _LID_SERVER
-    return server
-
-
-def _canonicalize_signal_jid(jid: str, host_domain: str) -> str:
-    """Rewrite a JID with its server canonicalized for Signal session lookup."""
-    address = _parse_signal_address_from_jid(jid)
-    server = _canonicalize_signal_server(
-        address.server if address.server is not None else host_domain, host_domain
-    )
-    if address.device == 0:
-        return f"{address.user}@{server}"
-    return f"{address.user}:{address.device}@{server}"
+    """Parse a JID into a Signal address (canonical ``protocol.jid`` logic)."""
+    user, server, device = _parse_signal_address_parts(jid)
+    return SignalAddress(user=user, server=server, device=device)
 
 
 @dataclass(frozen=True, slots=True)
