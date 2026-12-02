@@ -62,8 +62,8 @@ from zapy._util.bytes import (
 )
 from zapy._util.primitives import to_error
 
-PAIR_SUCCESS_DEVICE_IDENTITY_MIN_BYTES = 32 + 64
-PAIR_SUCCESS_DEVICE_IDENTITY_MAX_BYTES = 680
+PAIR_SUCCESS_DEVICE_IDENTITY_MIN_BYTES = 1
+PAIR_SUCCESS_DEVICE_IDENTITY_MAX_BYTES = 500
 
 _ADV_E2EE = WAProto_pb2.ADVEncryptionType.Value("ADVEncryptionType_E2EE")
 _ADV_HOSTED = WAProto_pb2.ADVEncryptionType.Value("ADVEncryptionType_HOSTED")
@@ -432,8 +432,13 @@ class WaPairingFlow:
                 await self._send_pair_success_validation_error(iq_node)
                 raise ValueError("pair-success HMAC validation failed")
 
+        envelope_account_type = (
+            wrapped_identity.accountType
+            if wrapped_identity.HasField("accountType")
+            else None
+        )
         built = await self._build_pair_success_response_identity(
-            credentials, bytes(wrapped_details)
+            credentials, bytes(wrapped_details), envelope_account_type
         )
         if built is None:
             await self._send_pair_success_validation_error(iq_node)
@@ -500,7 +505,10 @@ class WaPairingFlow:
         self._opts.logger.debug("pair-success completed and paired event emitted")
 
     async def _build_pair_success_response_identity(
-        self, credentials: WaAuthCredentials, wrapped_details: bytes
+        self,
+        credentials: WaAuthCredentials,
+        wrapped_details: bytes,
+        envelope_account_type: int | None,
     ) -> tuple[Any, int, bytes] | None:
         """Verify the primary signature and sign the device identity.
 
@@ -555,6 +563,7 @@ class WaPairingFlow:
         self._opts.logger.debug(
             "pair-success adv identity",
             {
+                "envelopeAccountType": envelope_account_type,
                 "accountType": adv_device_identity.accountType or None,
                 "deviceType": adv_device_identity.deviceType or None,
                 "keyIndex": int(adv_device_identity.keyIndex or 0),

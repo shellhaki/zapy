@@ -11,7 +11,7 @@ Pinned upstream commit: `702fefc7de5cab0eedd43a24fbeb359caf6160ef` (zapo-js v1.1
 | Binary codec | `src/transport/binary/**` | `zapy/_transport/binary/` | yes | yes | `tests/vectors/codec_golden.json` (16 fixtures) | L2 gate green: 49 tests pass, ruff clean, mypy strict clean; all 16 TS fixtures byte-identical both directions |
 | Frame codec + Noise | `src/transport/noise/**` | `zapy/_transport/noise/` | yes | yes | `tests/vectors/noise_handshake.json` (XX/IK/fallback/socket) | L3 gate green: 69 tests pass, ruff clean, mypy strict clean; XX/IK/fallback wire bytes + post-handshake probe ciphertexts byte-identical both directions |
 | Node transport | `src/transport/node/**`, keepalive, `WaComms` | `zapy/_transport/node/`, keepalive, `comms.py`, `web_socket.py` | yes | yes | fake-server integration (connect+handshake+ping, keepalive, timeout) | L4 gate green: 98 tests pass, ruff clean, mypy strict clean; IQ round-trip, keepalive pings, and timeout proven against the live TS fake server |
-| Auth + pairing | `src/auth/**` | `zapy/_auth/` | no | no | no | L5 gate |
+| Auth + pairing | `src/auth/**` | `zapy/_auth/` | yes | yes | fake-server QR pairing (pair-device → pair-success → 515) | L5 gate green: 138 unit tests pass, ruff clean, mypy strict clean; pairing/shortcake flows, auth client, and live QR handshake proven |
 | Stores | `src/store/**` | `zapy/stores/` | no | no | no | L6 gate |
 | Signal | `src/signal/**` | `zapy/_signal/` | no | no | no | L7 gate |
 | Messages | `src/message/**`, `client/messaging/**` | `zapy/_message/` | no | no | no | L8 gate |
@@ -38,11 +38,11 @@ Pinned upstream commit: `702fefc7de5cab0eedd43a24fbeb359caf6160ef` (zapo-js v1.1
 
 ## Open questions
 
-- L5 (in progress, phased commits): pairing crypto + credentials flow + QR flow +
-  store/signal slice landed; WaPairingFlow/WaQrFlow driving, WaShortcakeFlow,
-  WaAuthClient, companion-host, and the full QR handshake test still to come.
-  Builders used by pairing (`node/builders/*`) travel with their coordinator
-  layers; the two ack/iq-result builders needed by auth will be handled there.
+- L5 (done): pairing crypto, credentials flow, QR flow, store/signal slice,
+  WaPairingFlow, WaQrFlow, WaShortcakeFlow, WaAuthClient, companion-host, and
+  the full QR handshake integration test landed. Pairing/shortcake builders
+  live under `zapy/_transport/node/builders/`; the rest travel with their
+  coordinator layers.
 
 - L4 defers to consumer layers: `node/builders/*` (with coordinators/messages),
   `node/mex/*`, `node/usync.ts`, `node/WaMobileTcpSocket.ts` (non-goal: `WaMobile*`
