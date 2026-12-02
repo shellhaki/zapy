@@ -20,7 +20,7 @@ from zapy._infra.log import Logger
 from zapy._protocol import defaults as _defaults
 from zapy._protocol.jid import parse_phone_jid
 from zapy._protocol.nodes import WA_IQ_TYPES, WA_NODE_TAGS, WA_XMLNS
-from zapy._store.contracts import WaDeviceListStore
+from zapy._store.contracts.device_list import WaDeviceListStore
 from zapy._store.contracts.device_list import WaDeviceListSnapshot
 from zapy._transport.node.helpers import (
     create_node_id_generator,

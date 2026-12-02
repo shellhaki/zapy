@@ -22,7 +22,8 @@ from zapy._signal.api.constants import (
     SIGNAL_SIGNATURE_LENGTH,
 )
 from zapy._signal.types import RegistrationInfo, SignedPreKeyRecord
-from zapy._store.contracts import WaPreKeyStore, WaSignalStore
+from zapy._store.contracts.pre_key import WaPreKeyStore
+from zapy._store.contracts.signal import WaSignalStore
 from zapy._transport.node.helpers import (
     decode_node_content_base64_or_bytes,
     find_node_child,

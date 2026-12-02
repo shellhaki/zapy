@@ -1,0 +1,121 @@
+"""Incoming/outgoing message shapes (mirrors ``src/message/``)."""
+
+from __future__ import annotations
+
+from zapy._message.client import (
+    MessagePublishNackError,
+    QueryNodeFn,
+    SendNodeFn,
+    WaEncryptedMessageInput,
+    WaMessageAckMetadata,
+    WaMessageClient,
+    WaMessagePublishOptions,
+    WaMessagePublishResult,
+    WaMessageUploadInfo,
+    WaSendReceiptInput,
+    describe_ack_node,
+    is_ack_or_receipt_node,
+    is_negative_ack_node,
+    is_retryable_negative_ack,
+)
+from zapy._message.messaging.companion_host import (
+    HistorySyncBootstrapInput,
+    HistorySyncBootstrapResult,
+    PhoneNumberToLidMapping,
+    build_history_sync_bootstrap_message,
+    build_inline_history_sync_notification,
+    encode_history_sync,
+)
+from zapy._message.messaging.fanout import (
+    DeviceFanoutResolver,
+    create_device_fanout_resolver,
+)
+from zapy._message.messaging.group_metadata import (
+    GroupEphemeralSettings,
+    GroupMetadataCache,
+    GroupMetadataQueryResult,
+    WaGroupEvent,
+    WaGroupEventParticipant,
+    create_group_metadata_cache,
+)
+from zapy._message.messaging.ignore_key import (
+    IgnoreKeyIdentity,
+    WaIgnoreKey,
+    WaIgnoreKeyContext,
+    create_ignore_key_filter,
+    extract_ignore_key_context,
+    matches_ignore_key,
+    validate_ignore_key,
+)
+from zapy._message.messaging.key_protocol import (
+    AppStateSyncKeyProtocol,
+    WaAppStateSyncKey,
+    create_app_state_sync_key_protocol,
+)
+from zapy._message.messaging.link_preview import (
+    ResolveLinkPreviewDeps,
+    ResolvedLinkPreviewResult,
+    WaLinkPreviewOptions,
+    WaLinkPreviewOverride,
+    WaLinkPreviewResolved,
+    find_first_link,
+    resolve_link_preview,
+)
+from zapy._message.messaging.messages import (
+    WaBuildMessageContext,
+    WaMediaMessageOptions,
+    WaMessageBuildResult,
+    build_media_message_content,
+)
+
+__all__ = [
+    "AppStateSyncKeyProtocol",
+    "DeviceFanoutResolver",
+    "GroupEphemeralSettings",
+    "GroupMetadataCache",
+    "GroupMetadataQueryResult",
+    "HistorySyncBootstrapInput",
+    "HistorySyncBootstrapResult",
+    "IgnoreKeyIdentity",
+    "MessagePublishNackError",
+    "PhoneNumberToLidMapping",
+    "QueryNodeFn",
+    "ResolveLinkPreviewDeps",
+    "ResolvedLinkPreviewResult",
+    "SendNodeFn",
+    "WaAppStateSyncKey",
+    "WaBuildMessageContext",
+    "WaEncryptedMessageInput",
+    "WaGroupEvent",
+    "WaGroupEventParticipant",
+    "WaIgnoreKey",
+    "WaIgnoreKeyContext",
+    "WaLinkPreviewOptions",
+    "WaLinkPreviewOverride",
+    "WaLinkPreviewResolved",
+    "WaMediaMessageOptions",
+    "WaMessageAckMetadata",
+    "WaMessageBuildResult",
+    "WaMessageClient",
+    "WaMessagePublishOptions",
+    "WaMessagePublishResult",
+    "WaMessageUploadInfo",
+    "WaSendReceiptInput",
+    "build_history_sync_bootstrap_message",
+    "build_inline_history_sync_notification",
+    "build_media_message_content",
+    "create_app_state_sync_key_protocol",
+    "create_device_fanout_resolver",
+    "create_group_metadata_cache",
+    "create_ignore_key_filter",
+    "describe_ack_node",
+    "encode_history_sync",
+    "extract_ignore_key_context",
+    "find_first_link",
+    "is_ack_or_receipt_node",
+    "is_negative_ack_node",
+    "is_retryable_negative_ack",
+    "matches_ignore_key",
+    "resolve_link_preview",
+    "validate_ignore_key",
+]

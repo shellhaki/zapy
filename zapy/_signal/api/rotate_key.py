@@ -10,7 +10,7 @@ from zapy._protocol import defaults as _defaults
 from zapy._protocol.nodes import WA_IQ_TYPES, WA_NODE_TAGS
 from zapy._signal.api.prekeys import build_signed_pre_key_rotate_iq
 from zapy._signal.registration import generate_signed_pre_key
-from zapy._store.contracts import WaSignalStore
+from zapy._store.contracts.signal import WaSignalStore
 from zapy._transport.node.query import parse_iq_error
 from zapy._transport.types import BinaryNode
 

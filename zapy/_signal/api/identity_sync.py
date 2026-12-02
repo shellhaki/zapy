@@ -23,7 +23,7 @@ from zapy._signal.api.constants import (
     SIGNAL_KEY_BUNDLE_TYPE_LENGTH,
     SIGNAL_KEY_DATA_LENGTH,
 )
-from zapy._store.contracts import WaIdentityStore
+from zapy._store.contracts.identity import WaIdentityStore
 from zapy._transport.node.helpers import find_node_child, get_node_children_by_tag
 from zapy._transport.node.query import assert_iq_result
 from zapy._transport.types import BinaryNode
