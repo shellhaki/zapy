@@ -11,6 +11,10 @@ venv/
 *.sqlite-journal
 auth.json
 
+# local dev and working memory — never commit
+.venv/
+.hstack/
+
 # Test and tool output
 .pytest_cache/
 .mypy_cache/

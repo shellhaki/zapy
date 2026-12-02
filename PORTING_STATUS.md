@@ -1,0 +1,46 @@
+# PORTING_STATUS.md
+
+Pinned upstream commit: `702fefc7de5cab0eedd43a24fbeb359caf6160ef` (zapo-js v1.12.2)
+
+## Status
+
+| Module | TS path | Py path | Ported | Tests ported | Vectors | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| Tooling | — | `pyproject.toml`, `scripts/`, `tools/gen_vectors/` | yes | smoke only | L0 gate green: pytest 1 passed, ruff clean, mypy strict clean, both generators produce output, tsx smoke dumps vectors |
+| Crypto core | `src/crypto/**` | `zapy/_crypto/` | no | no | no | L1 gate |
+| Binary codec | `src/transport/binary/**` | `zapy/_transport/binary/` | tokens generated only | no | no | L2 gate |
+| Frame codec + Noise | `src/transport/noise/**` | `zapy/_transport/noise/` | no | no | no | L3 gate |
+| Node transport | `src/transport/node/**`, keepalive, `WaComms` | `zapy/_transport/node/`, `keepalive.py`, `comms.py` | no | no | no | L4 gate |
+| Auth + pairing | `src/auth/**` | `zapy/_auth/` | no | no | no | L5 gate |
+| Stores | `src/store/**` | `zapy/stores/` | no | no | no | L6 gate |
+| Signal | `src/signal/**` | `zapy/_signal/` | no | no | no | L7 gate |
+| Messages | `src/message/**`, `client/messaging/**` | `zapy/_message/` | no | no | no | L8 gate |
+| Client + coordinators | `src/client/**` | `zapy/_client/` | no | no | no | L9 gate |
+| Facade | §6 target snippet | `zapy/client.py`, `events.py` | no | no | no | L10 gate |
+| Media | `src/media/**` | `zapy/_media/` | no | no | no | L11 gate |
+| App-state, groups, newsletters, privacy, profile, presence, status | `src/appstate/**`, coordinators | `zapy/_appstate/`, coordinators | no | no | no | L12 gate |
+
+## Deviations
+
+None yet.
+
+## Open questions
+
+- `gen_proto.py` normalizations need maintainer review: colliding top-level
+  enum values are prefixed with their enum name, and 36 enums with non-zero
+  first values gained a `<ENUM>_ZERO_SENTINEL = 0` first value (plus
+  `allow_alias` where a zero already existed). Enum numbers are unchanged, so
+  the wire is identical; only Python-side symbol names differ, and unset enum
+  fields read back as the sentinel on the Python side.
+- Authoritative token table sizes at the pinned commit are 235/256 (the survey
+  said 234/255 from code reading; the runtime settles it). L2 derives code
+  ranges from the real tables, not the survey.
+- Packed-string length semantics for non-BMP input: TS uses UTF-16 `length`/`charCodeAt`; Python `len()` counts code points. A `# DEVIATION:` decision is due when L2 vectors cover it.
+- `nativeBackend` scope: TS resolves an optional NAPI/WASM accelerator; Python ports pure-Python (`cryptography` + stdlib) only. No behavior is owed to the env-var matrix.
+- TS ships no Noise handshake vectors and sessions use fresh ephemeral keys, so a fixed-key vector generator must be written for L3.
+
+## Decisions
+
+- Dev interpreter is uv-managed Python 3.12; `requires-python` stays `>=3.10` (system `python3` is 3.9).
+- `gen_tokens.py` parses `tokens.ts` with Python (no node dependency); `gen_proto.py` uses `grpcio-tools` for deterministic output.
+- Scratch and probe output live in `.hstack/work/tmp/` for hstack-driven turns.
