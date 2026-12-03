@@ -15,11 +15,19 @@ concurrency:
   group: docs
   cancel-in-progress: true
 
-# Deploy from your own terminal (you're already logged into wrangler):
+# Deploys to GitHub Pages on every push (enable once: repo Settings →
+# Pages → Source: "GitHub Actions"). Cloudflare stays available for
+# manual deploys from your logged-in terminal:
 #   mkdocs build --strict && wrangler deploy
-# No Cloudflare secrets are needed in GitHub. If you later want pushes
-# to auto-deploy, add CLOUDFLARE_API_TOKEN + CLOUDFLARE_ACCOUNT_ID repo
-# secrets and add a deploy step using them.
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -29,3 +37,15 @@ jobs:
       - uses: astral-sh/setup-uv@v5
       - name: Build
         run: uvx --with mkdocs-material mkdocs build --strict
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

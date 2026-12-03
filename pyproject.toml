@@ -9,7 +9,7 @@ packages = ["zapy"]
 "zapy/_transport/noise/version.json" = "zapy/_transport/noise/version.json"
 
 [project]
-name = "zapy"
+name = "shellzapy"
 version = "0.1.0"
 description = "WhatsApp Web client library for Python, simple asyncio API for AI agents, focused on ease and performance"
 readme = "README.md"

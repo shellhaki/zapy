@@ -41,7 +41,7 @@ client.run()
 Requires Python 3.10+.
 
 ```bash
-uv pip install "zapy @ git+https://github.com/shellhaki/zapy.git"
+uv pip install shellzapy
 ```
 
 ## Pairing

@@ -6,7 +6,7 @@ From zero to a chatting client in about five minutes. Requires Python
 ## 1. Install
 
 ```bash
-uv pip install "zapy @ git+https://github.com/shellhaki/zapy.git"
+uv pip install shellzapy
 ```
 
 ## 2. Connect and pair
