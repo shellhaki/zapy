@@ -1,10 +1,9 @@
 """Outgoing message builders (mirrors ``src/client/messaging/messages.ts``).
 
-Non-media content (text, reaction, revoke, pin, keep, poll, event and the
-addon-crypto kinds poll-vote/event-response) is fully ported. Media sends
-(image/video/ptv/audio/document/sticker/sticker-pack), media-conn fetching and
-uploads ride ``zapy._media`` / ``zapy._client`` siblings that have not landed
-yet and raise :class:`NotImplementedError` until they do.
+Media sends (image/video/ptv/audio/document/sticker/sticker-pack) encrypt
+through :mod:`zapy._media` and the processor/upload helpers in
+:mod:`zapy._client.media` (imported lazily: that module pulls the client
+package, which in turn imports this one).
 
 TEMPORARY (sibling layers not yet ported): :func:`create_use_case_secret`,
 :func:`build_addon_additional_data` and
@@ -17,14 +16,25 @@ TEMPORARY (sibling layers not yet ported): :func:`create_use_case_secret`,
 
 from __future__ import annotations
 
+import asyncio
+import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, BinaryIO
 
 from zapy._crypto.core.hkdf import hkdf
 from zapy._crypto.core.primitives import aes_gcm_encrypt, sha256
 from zapy._crypto.core.random import random_bytes
 from zapy._infra.log import Logger
+from zapy._media.constants import MEDIA_CONN_CACHE_GRACE_MS, MEDIA_UPLOAD_PATHS
+from zapy._media.crypto.crypto import WaMediaCrypto
+from zapy._media.sticker.pack import (
+    StickerPackZipEntry as MediaStickerPackZipEntry,
+)
+from zapy._media.sticker.pack import (
+    create_sticker_pack_zip_stream,
+)
+from zapy._media.transfer.conn import parse_media_conn_response
 from zapy._message.encode.content import (
     MessageDict,
     is_send_event_message,
@@ -40,6 +50,11 @@ from zapy._message.encode.content import (
     is_send_typed_message,
     resolve_message_target,
 )
+from zapy._message.kinds.sticker_pack import (
+    to_sticker_pack_proto_stickers,
+    to_sticker_pack_zip_entries,
+    validate_sticker_pack_input,
+)
 from zapy._message.messaging import (
     ServerClock,
     is_broadcast_jid,
@@ -47,9 +62,26 @@ from zapy._message.messaging import (
     to_user_jid,
 )
 from zapy._message.messaging.link_preview import ResolvedLinkPreviewResult
+from zapy._message.types import (
+    WaMessageUploadInfo,
+    WaSendStickerPackMessage,
+    WaSendStickerPackStickerInput,
+    WaSendStickerPackTrayIcon,
+)
 from zapy._proto import WAProto_pb2
+from zapy._protocol.defaults import IQ_TIMEOUT_MS
+from zapy._transport.node.builders.media import build_media_conn_iq
 from zapy._transport.types import BinaryNode
+from zapy._util.bytes import bytes_to_base64
 from zapy._util.primitives import to_error
+
+
+def _client_media() -> Any:
+    """Lazily load :mod:`zapy._client.media` (breaks the client import cycle)."""
+    from zapy._client import media as client_media
+
+    return client_media
+
 
 # Verbatim ``src/message/crypto/use-case-secret.ts``.
 WA_MESSAGE_SECRET_BYTES: int = 32
@@ -170,7 +202,7 @@ class WaMessageBuildResult:
     """Built proto message plus the media-upload receipt, when applicable."""
 
     message: MessageDict = field(default_factory=dict)
-    upload: MessageDict | None = None
+    upload: WaMessageUploadInfo | MessageDict | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -558,9 +590,10 @@ async def build_media_message_content(
         elif is_send_event_response_message(content):
             built = _build_event_response_message(content, server_clock, ctx)
         elif is_send_media_message(content):
-            raise NotImplementedError(
-                "zapy._message.messaging.messages: not ported yet, "
-                "see PORTING_STATUS.md"
+            built_media = await _build_media_message(options, content, ctx)
+            return _with_message_context_info(
+                built_media,
+                content.get("messageContextInfo", content.get("message_context_info")),
             )
         else:  # pragma: no cover - `is_send_typed_message` covers every kind
             raise ValueError("invalid message content")
@@ -572,19 +605,808 @@ async def build_media_message_content(
     return WaMessageBuildResult(message=content)
 
 
+_VOICE_NOTE_MIMETYPE: str = "audio/ogg; codecs=opus"
+
+# Upload types that carry a streaming sidecar (mirrors ``needsSidecar``).
+_SIDECAR_UPLOAD_TYPES: frozenset[str] = frozenset({"video", "ptv", "audio"})
+
+
+@dataclass(frozen=True, slots=True)
+class UploadResult:
+    """CDN location, media key, hashes, and optional sidecars (mirrors TS)."""
+
+    url: str = ""
+    direct_path: str = ""
+    media_key: bytes = b""
+    file_sha256: bytes = b""
+    file_enc_sha256: bytes = b""
+    file_length: int = 0
+    metadata_url: str | None = None
+    streaming_sidecar: bytes | None = None
+    first_frame_sidecar: bytes | None = None
+    first_frame_length: int | None = None
+
+
+def _media_field(content: MessageDict, camel: str, snake: str) -> Any:
+    """Read a send-content field in either the wire (camelCase) or typed shape."""
+    value = content.get(camel)
+    if value is not None:
+        return value
+    return content.get(snake)
+
+
+def _read_input(media_input: Any, name: str, default: Any = None) -> Any:
+    if isinstance(media_input, Mapping):
+        return media_input.get(name, default)
+    return getattr(media_input, name, default)
+
+
+def _now_ms(options: WaMediaMessageOptions) -> int:
+    clock = options.server_clock
+    if clock is not None:
+        now = clock.now_ms()
+        if isinstance(now, (int, float)):
+            return int(now)
+    return int(time.time() * 1_000)
+
+
+def _now_seconds(options: WaMediaMessageOptions) -> int:
+    clock = options.server_clock
+    if clock is not None:
+        now = clock.now_seconds()
+        if isinstance(now, (int, float)):
+            return int(now)
+    return int(time.time())
+
+
+def _conn_expiry(media_conn: Any) -> int | None:
+    if isinstance(media_conn, Mapping):
+        expiry = media_conn.get("expiresAtMs", media_conn.get("expires_at_ms"))
+    else:
+        expiry = getattr(media_conn, "expires_at_ms", None)
+        if expiry is None:
+            expiry = getattr(media_conn, "expiresAtMs", None)
+    return int(expiry) if isinstance(expiry, (int, float)) else None
+
+
+def _conn_auth(media_conn: Any) -> str:
+    if isinstance(media_conn, Mapping):
+        auth = media_conn.get("auth", "")
+    else:
+        auth = getattr(media_conn, "auth", "")
+    return str(auth) if isinstance(auth, str) else ""
+
+
 async def get_media_conn(
     options: WaMediaMessageOptions, force_refresh: bool = False
 ) -> Any:
-    """Fetch (and cache) the media connection; unported media path."""
-    raise NotImplementedError(
-        "zapy._message.messaging.messages: not ported yet, see PORTING_STATUS.md"
+    """Fetch (and cache) the media connection (mirrors ``getMediaConn``)."""
+    getter = options.get_media_conn_cache
+    cached = getter() if getter is not None else None
+    if not force_refresh and cached is not None:
+        expiry = _conn_expiry(cached)
+        if expiry is not None and _now_ms(options) + MEDIA_CONN_CACHE_GRACE_MS < expiry:
+            return cached
+
+    query = options.query_with_context
+    if query is None:
+        raise ValueError("media conn fetch requires a query context")
+    timeout = options.iq_timeout_ms
+    response = await query(
+        "media_conn.fetch",
+        build_media_conn_iq(),
+        timeout if timeout is not None else IQ_TIMEOUT_MS,
+    )
+    media_conn = parse_media_conn_response(response, _now_ms(options))
+    setter = options.set_media_conn_cache
+    if setter is not None:
+        setter(media_conn)
+    return media_conn
+
+
+def _resolve_upload_path(upload_type: str) -> str:
+    upload_path = MEDIA_UPLOAD_PATHS.get(upload_type)
+    if not upload_path:
+        raise ValueError(f"unknown media upload type: {upload_type}")
+    return upload_path
+
+
+def _parse_upload_response(body: bytes, status: int) -> dict[str, Any]:
+    client_media = _client_media()
+    client_media.assert_media_upload_status(status, "media upload")
+    parsed = client_media.parse_media_upload_json_body(body, "media upload")
+    if (
+        not isinstance(parsed, Mapping)
+        or not parsed.get("url")
+        or not parsed.get("direct_path")
+    ):
+        raise ValueError("media upload response missing url/direct_path")
+    result: dict[str, Any] = {
+        "url": parsed["url"],
+        "directPath": parsed["direct_path"],
+    }
+    if parsed.get("metadata_url"):
+        result["metadataUrl"] = parsed["metadata_url"]
+    return result
+
+
+async def _upload_media_bytes(
+    options: WaMediaMessageOptions,
+    media_key: bytes,
+    media_bytes: bytes,
+    crypto_type: str,
+    upload_path: str,
+    content_type: str | None,
+    sidecar: bool,
+    first_frame_length: int | None,
+    timeout_ms: float | None,
+    signal: Any,
+    log_label: str | None,
+) -> UploadResult:
+    encrypted, media_conn = await asyncio.gather(
+        asyncio.to_thread(
+            WaMediaCrypto.encrypt_bytes,
+            crypto_type,
+            media_key,
+            media_bytes,
+            sidecar,
+            first_frame_length,
+        ),
+        get_media_conn(options),
+    )
+    client_media = _client_media()
+    host = client_media.select_media_upload_host(media_conn)
+    upload_url = client_media.build_media_upload_url(
+        host, upload_path, _conn_auth(media_conn), encrypted.file_enc_sha256
+    )
+    options.logger.debug(
+        log_label or "sending media upload request",
+        {"cryptoType": crypto_type, "host": host, "size": len(media_bytes)},
+    )
+    transfer = options.media_transfer
+    if transfer is None:
+        raise ValueError("media upload requires media_transfer")
+    upload_response = await transfer.upload_stream(
+        url=upload_url,
+        method="POST",
+        body=encrypted.ciphertext_hmac,
+        content_length=len(encrypted.ciphertext_hmac),
+        content_type=content_type,
+        timeout_ms=timeout_ms,
+        signal=signal,
+    )
+    response_body = await transfer.read_response_bytes(upload_response)
+    parsed = _parse_upload_response(bytes(response_body), int(upload_response.status))
+    return UploadResult(
+        url=str(parsed["url"]),
+        direct_path=str(parsed["directPath"]),
+        media_key=media_key,
+        file_sha256=bytes(encrypted.file_sha256),
+        file_enc_sha256=bytes(encrypted.file_enc_sha256),
+        file_length=len(media_bytes),
+        metadata_url=parsed.get("metadataUrl"),
+        streaming_sidecar=encrypted.streaming_sidecar,
+        first_frame_sidecar=encrypted.first_frame_sidecar,
+        first_frame_length=first_frame_length,
     )
 
 
-async def upload_media(options: WaMediaMessageOptions, media_input: Any) -> Any:
-    """Encrypt and upload a media payload; unported media path."""
-    raise NotImplementedError(
-        "zapy._message.messaging.messages: not ported yet, see PORTING_STATUS.md"
+async def _upload_media_stream(
+    options: WaMediaMessageOptions,
+    media_key: bytes,
+    plaintext: BinaryIO,
+    crypto_type: str,
+    upload_path: str,
+    content_type: str | None,
+    sidecar: bool,
+    first_frame_length: int | None,
+    timeout_ms: float | None,
+    signal: Any,
+    log_label: str | None,
+) -> UploadResult:
+    encrypted = await WaMediaCrypto.encrypt_to_file(
+        crypto_type,
+        media_key,
+        plaintext,
+        sidecar=sidecar,
+        first_frame_length=first_frame_length,
+    )
+    read_handle: BinaryIO | None = None
+    try:
+        media_conn = await get_media_conn(options)
+        client_media = _client_media()
+        host = client_media.select_media_upload_host(media_conn)
+        upload_url = client_media.build_media_upload_url(
+            host, upload_path, _conn_auth(media_conn), encrypted.file_enc_sha256
+        )
+        options.logger.debug(
+            log_label or "sending media stream upload request",
+            {
+                "cryptoType": crypto_type,
+                "host": host,
+                "plaintextLength": encrypted.plaintext_length,
+                "encryptedSize": encrypted.file_size,
+            },
+        )
+        transfer = options.media_transfer
+        if transfer is None:
+            raise ValueError("media upload requires media_transfer")
+
+        def _open() -> BinaryIO:
+            return open(encrypted.file_path, "rb")
+
+        read_handle = await asyncio.to_thread(_open)
+        upload_response = await transfer.upload_stream(
+            url=upload_url,
+            method="POST",
+            body=read_handle,
+            content_length=encrypted.file_size,
+            content_type=content_type,
+            timeout_ms=timeout_ms,
+            signal=signal,
+        )
+        response_body = await transfer.read_response_bytes(upload_response)
+        parsed = _parse_upload_response(
+            bytes(response_body), int(upload_response.status)
+        )
+        return UploadResult(
+            url=str(parsed["url"]),
+            direct_path=str(parsed["directPath"]),
+            media_key=media_key,
+            file_sha256=bytes(encrypted.file_sha256),
+            file_enc_sha256=bytes(encrypted.file_enc_sha256),
+            file_length=encrypted.plaintext_length,
+            metadata_url=parsed.get("metadataUrl"),
+            streaming_sidecar=encrypted.streaming_sidecar,
+            first_frame_sidecar=encrypted.first_frame_sidecar,
+            first_frame_length=first_frame_length,
+        )
+    finally:
+        if read_handle is not None:
+            await asyncio.to_thread(read_handle.close)
+        await WaMediaCrypto.cleanup_encrypted_file(encrypted.file_path)
+
+
+async def upload_media(
+    options: WaMediaMessageOptions, media_input: Any
+) -> UploadResult:
+    """Encrypt and upload a media payload (mirrors ``uploadMedia``).
+
+    ``media_input`` is the coordinator ``WaMediaUploadInput`` (or its dict
+    shape): ``source`` bytes/stream, resolved ``crypto_type``/``upload_path``,
+    and the sidecar/first-frame decisions already made.
+    """
+    source = _read_input(media_input, "source")
+    crypto_type = str(_read_input(media_input, "crypto_type", "") or "")
+    upload_path = str(_read_input(media_input, "upload_path", "") or "")
+    content_type = _read_input(media_input, "content_type")
+    media_key = _read_input(media_input, "media_key")
+    key = (
+        bytes(media_key)
+        if media_key is not None
+        else WaMediaCrypto.generate_media_key()
+    )
+    sidecar = _read_input(media_input, "sidecar")
+    if sidecar is None:
+        sidecar = crypto_type in _SIDECAR_UPLOAD_TYPES
+    first_frame_length = _read_input(media_input, "first_frame_length")
+    timeout_ms = _read_input(media_input, "timeout_ms")
+    signal = _read_input(media_input, "signal")
+    log_label = _read_input(media_input, "log_label")
+    if not upload_path:
+        raise ValueError(f"unknown media upload type: {crypto_type}")
+
+    if isinstance(source, (bytes, bytearray)):
+        return await _upload_media_bytes(
+            options,
+            key,
+            bytes(source),
+            crypto_type,
+            upload_path,
+            content_type,
+            bool(sidecar),
+            first_frame_length,
+            timeout_ms,
+            signal,
+            log_label,
+        )
+    if isinstance(source, str):
+        client_media = _client_media()
+        await client_media.assert_readable_file(source)
+        handle = open(source, "rb")
+        try:
+            return await _upload_media_stream(
+                options,
+                key,
+                handle,
+                crypto_type,
+                upload_path,
+                content_type,
+                bool(sidecar),
+                first_frame_length,
+                timeout_ms,
+                signal,
+                log_label,
+            )
+        finally:
+            await asyncio.to_thread(handle.close)
+    if callable(getattr(source, "read", None)):
+        return await _upload_media_stream(
+            options,
+            key,
+            source,
+            crypto_type,
+            upload_path,
+            content_type,
+            bool(sidecar),
+            first_frame_length,
+            timeout_ms,
+            signal,
+            log_label,
+        )
+    raise ValueError("media upload received unsupported source type")
+
+
+def _resolve_upload_type(content: MessageDict) -> str:
+    content_type = str(content.get("type", ""))
+    if content_type == "video" and _media_field(content, "gifPlayback", "gif_playback"):
+        return "gif"
+    if content_type == "audio" and _media_field(content, "ptt", "ptt"):
+        return "ptt"
+    return content_type
+
+
+def _spread(content: MessageDict) -> dict[str, Any]:
+    """Copy user fields except the send-envelope keys (mirrors ``spread``)."""
+    excluded = {
+        "type",
+        "media",
+        "fileLength",
+        "file_length",
+        "mimetype",
+        "messageContextInfo",
+        "message_context_info",
+    }
+    return {key: content[key] for key in content if key not in excluded}
+
+
+def _upload_summary(uploaded: UploadResult) -> WaMessageUploadInfo:
+    return WaMessageUploadInfo(
+        url=uploaded.url,
+        direct_path=uploaded.direct_path,
+        file_sha256=bytes(uploaded.file_sha256),
+        file_length=uploaded.file_length,
+        metadata_url=uploaded.metadata_url,
+    )
+
+
+async def _build_media_message(
+    options: WaMediaMessageOptions, content: MessageDict, ctx: Any
+) -> WaMessageBuildResult:
+    """Build one media message: probe, encrypt, upload (mirrors TS)."""
+    if content.get("type") == "sticker-pack":
+        return await _build_sticker_pack_media_message(options, content)
+    client_media = _client_media()
+    work = dict(content)
+    processor_ctx = {"logger": client_media.get_scoped_media_logger(options.logger)}
+
+    if client_media.should_normalize_voice_note(options.media, _proc_view(work)):
+        normalizer = getattr(options.media.processor, "normalize_voice_note", None)
+        if callable(normalizer):
+            try:
+                normalized = await normalizer(work.get("media"), processor_ctx)
+                if normalized is not None:
+                    work = {
+                        **work,
+                        "media": normalized,
+                        "mimetype": _VOICE_NOTE_MIMETYPE,
+                    }
+            except Exception as error:
+                options.logger.warn(
+                    "voice note normalize failed, sending original media",
+                    {"message": str(to_error(error))},
+                )
+
+    media_value = work.get("media")
+    needs_mimetype_detection = (
+        not _media_field(work, "mimetype", "mimetype")
+        and work.get("type") != "sticker"
+        and getattr(getattr(options.media, "processor", None), "detect_mimetype", None)
+        is not None
+        and client_media.is_readable_stream(media_value)
+    )
+    needs_temp_file = (
+        client_media.has_media_processing_tasks(options.media, _proc_view(work))
+        or (
+            work.get("type") == "sticker"
+            and work.get("firstFrameLength") is None
+            and work.get("first_frame_length") is None
+        )
+        or needs_mimetype_detection
+    )
+    if media_value is None:
+        raise ValueError("media message requires media bytes, a path, or a stream")
+    resolved = await client_media.resolve_media_inputs(needs_temp_file, media_value)
+    mimetype = await _resolve_mimetype_with_detector(
+        options, work, resolved.get("processor_input"), processor_ctx
+    )
+
+    close_upload_handle = resolved.get("temp_file_path") is not None or isinstance(
+        media_value, str
+    )
+    try:
+        first_frame_length: int | None = None
+        if work.get("type") == "sticker":
+            explicit = _media_field(work, "firstFrameLength", "first_frame_length")
+            detected: int | None = None
+            processor_input = resolved.get("processor_input")
+            if explicit is None and processor_input is not None:
+                header = (
+                    await client_media.read_file_head(processor_input, 100)
+                    if isinstance(processor_input, str)
+                    else bytes(processor_input)[:100]
+                )
+                anim = client_media.parse_webp_animation(header)
+                if anim is not None:
+                    detected = anim.first_frame_length
+            first_frame_length = explicit if explicit is not None else detected
+
+        upload_type = _resolve_upload_type(work)
+        upload_input = {
+            "source": resolved["upload_media"],
+            "crypto_type": upload_type,
+            "upload_path": _resolve_upload_path(upload_type),
+            "content_type": mimetype,
+            "sidecar": work.get("type") in ("video", "ptv", "audio"),
+            "first_frame_length": first_frame_length
+            if work.get("type") == "sticker"
+            else None,
+            "log_label": None,
+            "timeout_ms": None,
+            "signal": None,
+            "media_key": None,
+        }
+        upload_task: Awaitable[UploadResult] = upload_media(options, upload_input)
+        process_task: Awaitable[Any] = client_media.run_media_processor(
+            options.media,
+            resolved.get("processor_input"),
+            _proc_view(work),
+            options.logger,
+        )
+        settled: tuple[Any, Any] = await asyncio.gather(
+            upload_task, process_task, return_exceptions=True
+        )
+        if isinstance(settled[0], BaseException):
+            raise settled[0]
+        if isinstance(settled[1], BaseException):
+            raise settled[1]
+        uploaded: UploadResult = settled[0]
+        processed: Any = settled[1]
+        media_key_timestamp = _now_seconds(options)
+        common: dict[str, Any] = {
+            "url": uploaded.url,
+            "fileSha256": bytes(uploaded.file_sha256),
+            "fileLength": uploaded.file_length,
+            "mediaKey": bytes(uploaded.media_key),
+            "fileEncSha256": bytes(uploaded.file_enc_sha256),
+            "directPath": uploaded.direct_path,
+            "mediaKeyTimestamp": media_key_timestamp,
+            "mimetype": mimetype,
+        }
+        content_type = str(work.get("type", ""))
+        if content_type == "image":
+            inner = {
+                **_spread(work),
+                **common,
+                "width": _media_field(work, "width", "width")
+                if _media_field(work, "width", "width") is not None
+                else processed.jpeg_thumbnail and processed.width,
+                "height": _media_field(work, "height", "height")
+                if _media_field(work, "height", "height") is not None
+                else processed.jpeg_thumbnail and processed.height,
+                "jpegThumbnail": _media_field(work, "jpegThumbnail", "jpeg_thumbnail")
+                if _media_field(work, "jpegThumbnail", "jpeg_thumbnail") is not None
+                else processed.jpeg_thumbnail,
+            }
+            return WaMessageBuildResult(
+                message={"imageMessage": inner}, upload=_upload_summary(uploaded)
+            )
+        if content_type in ("video", "ptv"):
+            key = "videoMessage" if content_type == "video" else "ptvMessage"
+            inner = {
+                **_spread(work),
+                **common,
+                "seconds": _media_field(work, "seconds", "seconds")
+                if _media_field(work, "seconds", "seconds") is not None
+                else processed.seconds,
+                "width": _media_field(work, "width", "width")
+                if _media_field(work, "width", "width") is not None
+                else processed.width,
+                "height": _media_field(work, "height", "height")
+                if _media_field(work, "height", "height") is not None
+                else processed.height,
+                "jpegThumbnail": _media_field(work, "jpegThumbnail", "jpeg_thumbnail")
+                if _media_field(work, "jpegThumbnail", "jpeg_thumbnail") is not None
+                else processed.jpeg_thumbnail,
+                "streamingSidecar": uploaded.streaming_sidecar,
+            }
+            if content_type == "video":
+                inner["metadataUrl"] = uploaded.metadata_url
+            return WaMessageBuildResult(
+                message={key: inner}, upload=_upload_summary(uploaded)
+            )
+        if content_type == "audio":
+            inner = {
+                **_spread(work),
+                **common,
+                "seconds": _media_field(work, "seconds", "seconds")
+                if _media_field(work, "seconds", "seconds") is not None
+                else processed.seconds,
+                "streamingSidecar": uploaded.streaming_sidecar,
+                "waveform": _media_field(work, "waveform", "waveform")
+                if _media_field(work, "waveform", "waveform") is not None
+                else processed.waveform,
+            }
+            return WaMessageBuildResult(
+                message={"audioMessage": inner}, upload=_upload_summary(uploaded)
+            )
+        if content_type == "document":
+            file_name = _media_field(work, "fileName", "file_name")
+            inner = {
+                **_spread(work),
+                **common,
+                "fileName": file_name if file_name is not None else "file",
+                "title": _media_field(work, "title", "title")
+                if _media_field(work, "title", "title") is not None
+                else file_name,
+                "jpegThumbnail": _media_field(work, "jpegThumbnail", "jpeg_thumbnail")
+                if _media_field(work, "jpegThumbnail", "jpeg_thumbnail") is not None
+                else processed.jpeg_thumbnail,
+            }
+            return WaMessageBuildResult(
+                message={"documentMessage": inner}, upload=_upload_summary(uploaded)
+            )
+        if content_type == "sticker":
+            explicit_length = _media_field(
+                work, "firstFrameLength", "first_frame_length"
+            )
+            inner = {
+                **_spread(work),
+                **common,
+                "width": _media_field(work, "width", "width")
+                if _media_field(work, "width", "width") is not None
+                else processed.width,
+                "height": _media_field(work, "height", "height")
+                if _media_field(work, "height", "height") is not None
+                else processed.height,
+                "pngThumbnail": _media_field(work, "pngThumbnail", "png_thumbnail")
+                if _media_field(work, "pngThumbnail", "png_thumbnail") is not None
+                else processed.png_thumbnail,
+                "isAnimated": _media_field(work, "isAnimated", "is_animated")
+                if _media_field(work, "isAnimated", "is_animated") is not None
+                else (
+                    processed.is_animated
+                    if processed.is_animated is not None
+                    else first_frame_length is not None
+                ),
+                "firstFrameLength": explicit_length
+                if explicit_length is not None
+                else uploaded.first_frame_length,
+                "firstFrameSidecar": _media_field(
+                    work, "firstFrameSidecar", "first_frame_sidecar"
+                )
+                if _media_field(work, "firstFrameSidecar", "first_frame_sidecar")
+                is not None
+                else uploaded.first_frame_sidecar,
+                "stickerSentTs": _media_field(work, "stickerSentTs", "sticker_sent_ts")
+                if _media_field(work, "stickerSentTs", "sticker_sent_ts") is not None
+                else _now_ms(options),
+            }
+            return WaMessageBuildResult(
+                message={"stickerMessage": inner}, upload=_upload_summary(uploaded)
+            )
+        raise ValueError(f"unsupported media message type: {content_type}")
+    finally:
+        if close_upload_handle:
+            handle = resolved.get("upload_media")
+            if callable(getattr(handle, "close", None)):
+                await asyncio.to_thread(handle.close)
+        if resolved.get("temp_file_path"):
+            await client_media.cleanup_temp_file(resolved["temp_file_path"])
+
+
+def _proc_view(content: MessageDict) -> dict[str, Any]:
+    """Both-case view of send content for the snake_case processor helpers."""
+    pairs = (
+        ("jpegThumbnail", "jpeg_thumbnail"),
+        ("pngThumbnail", "png_thumbnail"),
+        ("isAnimated", "is_animated"),
+        ("firstFrameLength", "first_frame_length"),
+        ("firstFrameSidecar", "first_frame_sidecar"),
+        ("messageContextInfo", "message_context_info"),
+        ("fileLength", "file_length"),
+        ("gifPlayback", "gif_playback"),
+        ("stickerSentTs", "sticker_sent_ts"),
+    )
+    view = dict(content)
+    for camel, snake in pairs:
+        if view.get(camel) is not None and view.get(snake) is None:
+            view[snake] = view[camel]
+        elif view.get(snake) is not None and view.get(camel) is None:
+            view[camel] = view[snake]
+    return view
+
+
+async def _resolve_mimetype_with_detector(
+    options: WaMediaMessageOptions,
+    content: MessageDict,
+    processor_input: bytes | str | None,
+    processor_ctx: Any,
+) -> str:
+    mimetype = _media_field(content, "mimetype", "mimetype")
+    if mimetype:
+        return str(mimetype)
+    if content.get("type") == "sticker":
+        return "image/webp"
+    detector = getattr(
+        getattr(options.media, "processor", None), "detect_mimetype", None
+    )
+    if callable(detector) and processor_input is not None:
+        detected = await detector(processor_input, processor_ctx)
+        if detected:
+            return str(detected)
+    raise ValueError(
+        f"mimetype is required for {content.get('type')} messages "
+        "(or configure a WaMediaProcessor with detectMimetype)"
+    )
+
+
+def _sticker_pack_origin() -> int:
+    """Proto enum value for a user-created sticker pack (keeps lines short)."""
+    return int(
+        WAProto_pb2.Message.StickerPackMessage.StickerPackOrigin.Value("USER_CREATED")
+    )
+
+
+def _coerce_sticker_pack(content: MessageDict) -> WaSendStickerPackMessage:
+    """Build the typed sticker-pack input from a send-content dict."""
+    if isinstance(content, WaSendStickerPackMessage):
+        return content
+    stickers: list[WaSendStickerPackStickerInput] = []
+    for sticker in content.get("stickers", []) or []:
+        if isinstance(sticker, Mapping):
+            stickers.append(
+                WaSendStickerPackStickerInput(
+                    media=sticker.get("media", b""),
+                    file_name=str(
+                        sticker.get("fileName", sticker.get("file_name", ""))
+                    ),
+                    emojis=tuple(sticker.get("emojis", ())),
+                    is_animated=sticker.get("isAnimated", sticker.get("is_animated")),
+                    is_lottie=sticker.get("isLottie", sticker.get("is_lottie")),
+                    mimetype=sticker.get("mimetype"),
+                )
+            )
+    tray = content.get("trayIcon", content.get("tray_icon"))
+    tray_icon: WaSendStickerPackTrayIcon | None = None
+    if isinstance(tray, Mapping):
+        tray_icon = WaSendStickerPackTrayIcon(
+            media=tray.get("media", b""),
+            file_name=str(tray.get("fileName", tray.get("file_name", ""))),
+        )
+    return WaSendStickerPackMessage(
+        sticker_pack_id=str(
+            content.get("stickerPackId", content.get("sticker_pack_id", ""))
+        ),
+        name=str(content.get("name", "")),
+        publisher=str(content.get("publisher", "")),
+        stickers=tuple(stickers),
+        tray_icon=tray_icon,
+        cover_thumbnail=content.get("coverThumbnail", content.get("cover_thumbnail")),
+        message_context_info=content.get(
+            "messageContextInfo", content.get("message_context_info")
+        ),
+    )
+
+
+async def _build_sticker_pack_media_message(
+    options: WaMediaMessageOptions, content: MessageDict
+) -> WaMessageBuildResult:
+    """Encrypt and upload a sticker pack plus its cover (mirrors TS)."""
+    typed = _coerce_sticker_pack(content)
+    validate_sticker_pack_input(typed)
+    cover_thumbnail = typed.cover_thumbnail
+    if cover_thumbnail is None:
+        raise ValueError(
+            "sticker pack send requires coverThumbnail for non-newsletter recipients"
+        )
+
+    media_key = WaMediaCrypto.generate_media_key()
+    zip_entries = [
+        MediaStickerPackZipEntry(file_name=entry.file_name, source=entry.source)
+        for entry in to_sticker_pack_zip_entries(typed)
+    ]
+    zip_stream = create_sticker_pack_zip_stream(zip_entries)
+    zip_bytes = b"".join(zip_stream)
+
+    cover_source = cover_thumbnail
+    if isinstance(cover_source, str):
+        client_media = _client_media()
+        await client_media.assert_readable_file(cover_source)
+
+    bundle, cover = await asyncio.gather(
+        upload_media(
+            options,
+            {
+                "source": zip_bytes,
+                "crypto_type": "sticker-pack",
+                "upload_path": MEDIA_UPLOAD_PATHS["sticker-pack"],
+                "content_type": "application/zip",
+                "media_key": media_key,
+                "sidecar": False,
+                "log_label": "sending sticker pack bundle upload",
+            },
+        ),
+        upload_media(
+            options,
+            {
+                "source": cover_source,
+                "crypto_type": "thumbnail-sticker-pack",
+                "upload_path": MEDIA_UPLOAD_PATHS["thumbnail-sticker-pack"],
+                "content_type": "image/jpeg",
+                "media_key": media_key,
+                "sidecar": False,
+                "log_label": "sending sticker pack thumbnail upload",
+            },
+        ),
+    )
+    assert isinstance(bundle, UploadResult) and isinstance(cover, UploadResult)
+    if cover.file_length == 0:
+        raise ValueError("sticker pack coverThumbnail is empty")
+
+    tray = typed.tray_icon
+    tray_file_name = tray.file_name if tray is not None else ""
+    message: MessageDict = {
+        "stickerPackMessage": {
+            "stickerPackId": typed.sticker_pack_id,
+            "name": typed.name,
+            "publisher": typed.publisher,
+            "stickers": to_sticker_pack_proto_stickers(typed),
+            "fileLength": bundle.file_length,
+            "fileSha256": bytes(bundle.file_sha256),
+            "fileEncSha256": bytes(bundle.file_enc_sha256),
+            "mediaKey": bytes(media_key),
+            "mediaKeyTimestamp": _now_seconds(options),
+            "directPath": bundle.direct_path,
+            "thumbnailDirectPath": cover.direct_path,
+            "thumbnailSha256": bytes(cover.file_sha256),
+            "thumbnailEncSha256": bytes(cover.file_enc_sha256),
+            "thumbnailWidth": _media_field(content, "thumbnailWidth", "thumbnail_width")
+            if _media_field(content, "thumbnailWidth", "thumbnail_width") is not None
+            else 252,
+            "thumbnailHeight": _media_field(
+                content, "thumbnailHeight", "thumbnail_height"
+            )
+            if _media_field(content, "thumbnailHeight", "thumbnail_height") is not None
+            else 252,
+            "trayIconFileName": tray_file_name,
+            "stickerPackSize": bundle.file_length,
+            "stickerPackOrigin": _sticker_pack_origin(),
+            "imageDataHash": bytes_to_base64(bytes(cover.file_sha256)),
+            "caption": content.get("caption"),
+            "packDescription": _media_field(
+                content, "packDescription", "pack_description"
+            ),
+        }
+    }
+    return WaMessageBuildResult(
+        message=message,
+        upload=WaMessageUploadInfo(
+            url=bundle.url,
+            direct_path=bundle.direct_path,
+            file_sha256=bytes(bundle.file_sha256),
+            file_length=bundle.file_length,
+        ),
     )
 
 
@@ -592,6 +1414,7 @@ __all__ = [
     "WA_MESSAGE_SECRET_BYTES",
     "WA_PIN_DEFAULT_DURATION_SECS",
     "WA_USE_CASE_SECRET_MODIFICATION_TYPES",
+    "UploadResult",
     "WaBuildMessageContext",
     "WaMediaMessageOptions",
     "WaMessageBuildResult",

@@ -1,8 +1,8 @@
 """Message coordinator tests (mirrors ``message-coordinator.test.ts``).
 
-Only the history-sync, media-reupload, and session-sync cases live here;
-upload and group-history-share cases are blocked on the media layer (see the
-handoff notes) and group fanout belongs to the dispatch coordinator.
+Only the history-sync, media-reupload, session-sync, and media-download
+cases live here; group-history-share cases belong to the dispatch
+coordinator and group fanout to the group coordinator.
 """
 
 from __future__ import annotations
@@ -74,11 +74,13 @@ class _MediaRetryStub:
 
 
 def _base_deps(
-    peer_data_operation: Any, media_retry: Any = None
+    peer_data_operation: Any,
+    media_retry: Any = None,
+    media_transfer: Any = None,
 ) -> WaMessageCoordinatorDeps:
     return WaMessageCoordinatorDeps(
         message_dispatch=None,  # type: ignore[arg-type]
-        media_transfer=None,
+        media_transfer=media_transfer,
         media_retry=media_retry,
         media_upload_options=None,  # type: ignore[arg-type]
         logger=create_noop_logger(),
@@ -94,9 +96,73 @@ def _base_deps(
 
 
 def _coordinator(
-    peer_data_operation: Any, media_retry: Any | None = None
+    peer_data_operation: Any,
+    media_retry: Any | None = None,
+    media_transfer: Any = None,
 ) -> WaMessageCoordinator:
-    return WaMessageCoordinator(_base_deps(peer_data_operation, media_retry))
+    return WaMessageCoordinator(
+        _base_deps(peer_data_operation, media_retry, media_transfer)
+    )
+
+
+class _DownloadTransfer:
+    """Records ``download_and_decrypt`` kwargs and returns canned bytes."""
+
+    def __init__(self, payload: bytes = b"decrypted") -> None:
+        self.payload = payload
+        self.seen: dict[str, Any] = {}
+
+    async def download_and_decrypt(self, **kwargs: Any) -> bytes:
+        self.seen.update(kwargs)
+        return self.payload
+
+
+def _image_message() -> dict[str, Any]:
+    return {
+        "imageMessage": {
+            "directPath": "/d",
+            "mediaKey": bytes([1]) * 32,
+            "fileSha256": bytes([2]) * 32,
+            "fileEncSha256": bytes([3]) * 32,
+            "mimetype": "image/jpeg",
+        }
+    }
+
+
+async def test_download_returns_decrypted_bytes_via_transfer() -> None:
+    transfer = _DownloadTransfer()
+    coordinator = _coordinator(_PeerDataOperationStub(), None, transfer)
+    data = await coordinator.download(
+        _image_message(),
+        _client_types.WaDownloadMediaOptions(timeout_ms=1000),
+    )
+    assert data == b"decrypted"
+    assert transfer.seen["direct_path"] == "/d"
+    assert transfer.seen["timeout_ms"] == 1000
+
+
+async def test_download_bytes_buffers_decrypted_media() -> None:
+    coordinator = _coordinator(
+        _PeerDataOperationStub(), None, _DownloadTransfer(b"raw-bytes")
+    )
+    assert await coordinator.download_bytes(_image_message()) == b"raw-bytes"
+
+
+async def test_download_to_file_writes_decrypted_media(
+    tmp_path: Any,
+) -> None:
+    coordinator = _coordinator(
+        _PeerDataOperationStub(), None, _DownloadTransfer(b"file-bytes")
+    )
+    target = tmp_path / "photo.jpg"
+    await coordinator.download_to_file(_image_message(), str(target))
+    assert target.read_bytes() == b"file-bytes"
+
+
+async def test_download_raises_without_downloadable_media() -> None:
+    coordinator = _coordinator(_PeerDataOperationStub())
+    with pytest.raises(ValueError, match="no downloadable media"):
+        await coordinator.download({"conversation": "hi"})
 
 
 _HISTORY_SYNC_ON_DEMAND = int(

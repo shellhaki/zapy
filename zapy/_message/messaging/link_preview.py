@@ -1,11 +1,8 @@
 """Link-preview resolution for outgoing text (mirrors ``link-preview.ts``).
 
 TEMPORARY (sibling layers not yet ported): :func:`find_first_link` is a verbatim
-port of ``src/message/addons/link-preview/detect.ts``; the HQ thumbnail upload
-helpers (``WaMediaCrypto`` encryption, media-conn upload) belong to
-``zapy._media`` / ``zapy._client`` and raise :class:`NotImplementedError` until
-those land. The bytes-inline path and the override/disabled control flow are
-fully ported.
+port of ``src/message/addons/link-preview/detect.ts``. The bytes-inline path
+and the override/disabled control flow are fully ported.
 """
 
 from __future__ import annotations
@@ -17,8 +14,18 @@ from typing import Any, BinaryIO, Literal
 from urllib.parse import urlparse
 
 from zapy._infra.log import Logger
+from zapy._media.constants import MEDIA_UPLOAD_PATHS, NEWSLETTER_MEDIA_UPLOAD_PATHS
+from zapy._media.crypto.crypto import WaMediaCrypto
 from zapy._message.messaging import ServerClock
 from zapy._util.primitives import to_error
+
+
+def _client_media() -> Any:
+    """Lazily load :mod:`zapy._client.media` (breaks the client import cycle)."""
+    from zapy._client import media as client_media
+
+    return client_media
+
 
 INLINE_THUMBNAIL_MAX_BYTES: int = 64 * 1024
 
@@ -301,12 +308,125 @@ async def _resolve_thumbnail_fields(
         return inline_fields
 
 
+def _link_preview_conn_auth(media_conn: Any) -> str:
+    if isinstance(media_conn, Mapping):
+        auth = media_conn.get("auth", "")
+    else:
+        auth = getattr(media_conn, "auth", "")
+    return str(auth) if isinstance(auth, str) else ""
+
+
+async def _dispatch_hq_upload(
+    deps: ResolveLinkPreviewDeps,
+    body: bytes,
+    content_length: int,
+    file_enc_sha256: bytes,
+) -> str:
+    """Encrypt-upload a chat-surface HQ thumbnail; returns its direct path."""
+    if deps.get_media_conn is None:
+        raise ValueError("link preview upload requires get_media_conn")
+    media_conn = await deps.get_media_conn()
+    client_media = _client_media()
+    host = client_media.select_media_upload_host(media_conn)
+    upload_url = client_media.build_media_upload_url(
+        host,
+        MEDIA_UPLOAD_PATHS["thumbnail-link"],
+        _link_preview_conn_auth(media_conn),
+        file_enc_sha256,
+    )
+    deps.logger.debug(
+        "uploading link preview thumbnail", {"host": host, "size": content_length}
+    )
+    transfer = deps.media_transfer
+    if transfer is None:
+        raise ValueError("link preview upload requires media_transfer")
+    response = await transfer.upload_stream(
+        url=upload_url,
+        method="POST",
+        body=body,
+        content_length=content_length,
+        content_type="image/jpeg",
+    )
+    response_body = await transfer.read_response_bytes(response)
+    client_media.assert_media_upload_status(
+        int(response.status), "thumbnail-link upload"
+    )
+    parsed = client_media.parse_media_upload_json_body(
+        bytes(response_body), "thumbnail-link upload"
+    )
+    if not isinstance(parsed, Mapping) or not parsed.get("direct_path"):
+        raise ValueError("thumbnail-link upload response missing direct_path")
+    return str(parsed["direct_path"])
+
+
+async def _upload_newsletter_hq(
+    deps: ResolveLinkPreviewDeps, data: bytes, resolved: WaLinkPreviewResolved
+) -> dict[str, Any]:
+    """Upload an HQ thumbnail in the clear (newsletter surface, no media key)."""
+    if deps.get_media_conn is None:
+        raise ValueError("link preview upload requires get_media_conn")
+    media_conn = await deps.get_media_conn()
+    client_media = _client_media()
+    upload = await client_media.perform_plaintext_media_upload(
+        deps.media_transfer,
+        media_conn,
+        data,
+        NEWSLETTER_MEDIA_UPLOAD_PATHS["thumbnail-link"],
+        mimetype="image/jpeg",
+        log_label="uploading newsletter link preview thumbnail",
+        logger=deps.logger,
+    )
+    client_media.assert_media_upload_status(
+        int(upload["status"]), "newsletter thumbnail-link upload"
+    )
+    parsed = client_media.parse_media_upload_json_body(
+        bytes(upload["response_bytes"]), "newsletter thumbnail-link upload"
+    )
+    if not isinstance(parsed, Mapping) or not parsed.get("direct_path"):
+        raise ValueError(
+            "newsletter thumbnail-link upload response missing direct_path"
+        )
+    fields: dict[str, Any] = {
+        "thumbnailDirectPath": parsed["direct_path"],
+        "thumbnailSha256": bytes(upload["file_sha256"]),
+    }
+    if resolved.thumbnail_width is not None:
+        fields["thumbnailWidth"] = resolved.thumbnail_width
+    if resolved.thumbnail_height is not None:
+        fields["thumbnailHeight"] = resolved.thumbnail_height
+    return fields
+
+
 async def _upload_hq_from_bytes(
     deps: ResolveLinkPreviewDeps, resolved: WaLinkPreviewResolved
 ) -> dict[str, Any]:
-    raise NotImplementedError(
-        "zapy._message.messaging.link_preview: not ported yet, see PORTING_STATUS.md"
+    """Upload an HQ thumbnail, encrypted on chat surfaces (mirrors TS)."""
+    data = bytes(resolved.thumbnail_bytes or b"")
+    if deps.surface == "newsletter":
+        return await _upload_newsletter_hq(deps, data, resolved)
+    media_key = WaMediaCrypto.generate_media_key()
+    encrypted = WaMediaCrypto.encrypt_bytes(
+        "thumbnail-link", media_key, data, sidecar=False
     )
+    direct_path = await _dispatch_hq_upload(
+        deps,
+        encrypted.ciphertext_hmac,
+        len(encrypted.ciphertext_hmac),
+        encrypted.file_enc_sha256,
+    )
+    clock = deps.server_clock
+    fields: dict[str, Any] = {
+        "thumbnailDirectPath": direct_path,
+        "thumbnailSha256": bytes(encrypted.file_sha256),
+        "thumbnailEncSha256": bytes(encrypted.file_enc_sha256),
+        "mediaKey": bytes(media_key),
+        "mediaKeyTimestamp": int(clock.now_seconds()) if clock is not None else 0,
+    }
+    if resolved.thumbnail_width is not None:
+        fields["thumbnailWidth"] = resolved.thumbnail_width
+    if resolved.thumbnail_height is not None:
+        fields["thumbnailHeight"] = resolved.thumbnail_height
+    return fields
 
 
 __all__ = [

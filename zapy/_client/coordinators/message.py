@@ -21,6 +21,11 @@ from typing import Any, BinaryIO, Protocol, cast
 # modules below execute (mirrors the import order in ``zapy._client.types``).
 from zapy._client import types as _client_types
 from zapy._client.coordinators.message_dispatch import WaGroupHistoryAudience
+from zapy._client.media import (
+    WaDownloadMediaOptions as _MediaDownloadOptions,
+    download_media_message as _download_media_message,
+)
+from zapy._media.transfer.client import WaMediaTransferClient
 from zapy._client.events.receipt import ReceiptTarget, aggregate_receipt_targets
 from zapy._infra.log import Logger
 from zapy._message.crypto.addon_crypto import (
@@ -923,9 +928,27 @@ class WaMessageCoordinator:
         source: _client_types.WaIncomingMessageEvent | MessageDict,
         options: _client_types.WaDownloadMediaOptions | None = None,
     ) -> Any:
-        """Download and decrypt media; raises until the media layer lands."""
-        raise NotImplementedError(
-            "zapy._client.coordinators.message: not ported yet, see PORTING_STATUS.md"
+        """Download and decrypt media (bytes; the oracle returns a stream).
+
+        The port buffers through :func:`download_media_message`, so the
+        stream-vs-bytes gap documented there applies here too.
+        """
+        opts = options or _client_types.WaDownloadMediaOptions()
+        transfer = self._media_transfer or WaMediaTransferClient()
+        message = (
+            source.message
+            if isinstance(source, _client_types.WaIncomingMessageEvent)
+            else source
+        )
+        if not isinstance(message, dict):
+            raise ValueError("message has no downloadable media")
+        return await _download_media_message(
+            message,
+            _MediaDownloadOptions(
+                max_bytes=opts.max_bytes,
+                timeout_ms=None if opts.timeout_ms is None else int(opts.timeout_ms),
+            ),
+            transfer,
         )
 
     async def download_to_file(
@@ -934,20 +957,23 @@ class WaMessageCoordinator:
         file_path: str,
         options: _client_types.WaDownloadMediaOptions | None = None,
     ) -> None:
-        """Stream decrypted media to ``file_path``; unported until media lands."""
-        raise NotImplementedError(
-            "zapy._client.coordinators.message: not ported yet, see PORTING_STATUS.md"
-        )
+        """Write decrypted media to ``file_path`` (no partial file is left).
+
+        The oracle pipes the live stream, so a failure there can leave a
+        partial file; the port downloads first and writes once, so a
+        failure leaves nothing behind.
+        """
+        data = await self.download(source, options)
+        with open(file_path, "wb") as handle:
+            handle.write(bytes(data))
 
     async def download_bytes(
         self,
         source: _client_types.WaIncomingMessageEvent | MessageDict,
         options: _client_types.WaDownloadMediaOptions | None = None,
     ) -> bytes:
-        """Buffer decrypted media into bytes; unported until media lands."""
-        raise NotImplementedError(
-            "zapy._client.coordinators.message: not ported yet, see PORTING_STATUS.md"
-        )
+        """Buffer decrypted media into bytes (use only for small media)."""
+        return bytes(await self.download(source, options))
 
     def request_media_reupload(
         self,

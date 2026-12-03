@@ -17,8 +17,8 @@ Pinned upstream commit: `702fefc7de5cab0eedd43a24fbeb359caf6160ef` (zapo-js v1.1
 | Messages | `src/message/**`, `client/messaging/**` | `zapy/_message/` | yes | yes | ported oracle suites (crypto, encode, kinds, primitives, link-preview, client, messaging) | L8 gate green: 585 tests pass (incl. 4 integration), ruff clean, mypy strict clean; message crypto/encode/kinds/primitives/link-preview/client/messaging ported |
 | Client + coordinators | `src/client/**` | `zapy/_client/` | yes | yes | ported oracle suites (coordinators, events, newsletter, persistence, plugins, tokens, builders) | L9 gate green: 1053 tests pass (incl. 4 integration), ruff clean, mypy strict clean; WaClient, connection manager, 20 coordinators, events, newsletter, persistence, plugins, tokens ported (WaMobile* excluded as non-goal) |
 | Facade | §6 target snippet | `zapy/client.py`, `events.py` | yes | yes | live QR pairing + ping/pong echo round-trip | L10 gate green: 1136 unit tests pass, ruff clean, mypy strict clean; `tests/test_facade_live.py` (3 integration tests) pairs through the fake server and proves the public `Client`/`@client.on("message")`/`msg.reply` ping/pong round-trip verbatim; `examples/echo_bot.py`, `llm_agent.py`, `multi_session.py` compile and drive the same proven path |
-| Media | `src/media/**` | `zapy/_media/` | no | no | no | L11 gate |
-| App-state, groups, newsletters, privacy, profile, presence, status | `src/appstate/**`, coordinators | `zapy/_appstate/`, coordinators | no | no | no | L12 gate |
+| Media | `src/media/**` | `zapy/_media/` | yes | yes | oracle vectors (encrypt byte-identical, sidecars, retry gold hex) + loopback upload/download round-trip | L11 gate green: 1207 unit tests pass, ruff clean, mypy strict clean; `tests/_media` (48 unit + 5 loopback-integration) covers crypto/container/sticker/conn/transfer/messages; media send + HQ-thumbnail upload NIs lifted; coordinator `download`/`download_to_file`/`download_bytes` wired |
+| App-state, groups, newsletters, privacy, profile, presence, status | `src/appstate/**`, coordinators | `zapy/_appstate/`, coordinators | yes | yes | ported oracle suites (crypto, encoding, parsers, sync) | L12 gate green: 16 ported tests pass, ruff clean, mypy strict clean; all 22 non-mobile coordinators already ported in L9, `app_state_mutation` needed no new wiring |
 
 ## Deviations
 
@@ -61,6 +61,20 @@ Pinned upstream commit: `702fefc7de5cab0eedd43a24fbeb359caf6160ef` (zapo-js v1.1
 - `zapy/_protocol/message.py` + `zapy/_transport/wa_version_fetcher.py`
   (landed in L9): stanza vocabularies/nack codes and the sw.js/Android
   version scrapers (injectable fetch, no network in tests).
+
+## Deviations (landed in L11)
+
+- `zapy/_client/media.py` (L9): `download_media_message` returns
+  buffered bytes; the oracle returns a `Readable` stream. The
+  coordinator `download`/`download_to_file`/`download_bytes` inherit
+  this shape (bytes in, bytes out; no partial file can be left by
+  `download_to_file`). `maxBytes` caps still apply.
+- `zapy/_client/factory.py`: the transfer client is built through
+  `WaMediaTransferClientOptions` (the L11 constructor takes a single
+  options object); proxy agents are accepted but inert — the Python
+  transport is stdlib `http.client` with no agent concept.
+- `get_client_media_conn` is `get_media_conn` under its oracle alias
+  (`getMediaConn as getClientMediaConn` in `WaClientFactory.ts`).
 
 ## Deviations (landed in L10)
 

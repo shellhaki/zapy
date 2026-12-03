@@ -113,17 +113,20 @@ async def test_resolve_requires_fetcher_for_auto_detect() -> None:
         await resolve_link_preview("go https://example.com/p", None, _deps())
 
 
-async def test_resolve_thumbnail_with_default_options_raises_not_implemented() -> None:
+async def test_resolve_thumbnail_without_conn_falls_back_gracefully() -> None:
+    """Without ``get_media_conn`` the HQ upload fails closed (warn + inline)."""
+
     async def fetch(fetch_input: WaLinkPreviewFetchInput) -> Any:
         return WaLinkPreviewResolved(
             matched_text="https://example.com/big",
             thumbnail_bytes=b"\xff" * (INLINE_THUMBNAIL_MAX_BYTES + 1),
         )
 
-    with pytest.raises(NotImplementedError, match="not ported yet"):
-        await resolve_link_preview(
-            "go https://example.com/big", None, _deps(fetcher=fetch)
-        )
+    result = await resolve_link_preview(
+        "go https://example.com/big", None, _deps(fetcher=fetch)
+    )
+    assert result is not None
+    assert "thumbnailDirectPath" not in result.thumbnail_fields
 
     async def fetch_small(fetch_input: WaLinkPreviewFetchInput) -> Any:
         return WaLinkPreviewResolved(
@@ -131,7 +134,123 @@ async def test_resolve_thumbnail_with_default_options_raises_not_implemented() -
             thumbnail_bytes=b"\xff" * 16,
         )
 
-    with pytest.raises(NotImplementedError, match="not ported yet"):
-        await resolve_link_preview(
-            "go https://example.com/small", None, _deps(fetcher=fetch_small)
+    small = await resolve_link_preview(
+        "go https://example.com/small", None, _deps(fetcher=fetch_small)
+    )
+    assert small is not None
+    assert small.thumbnail_fields["jpegThumbnail"] == b"\xff" * 16
+    assert "thumbnailDirectPath" not in small.thumbnail_fields
+
+
+def _hq_deps(**overrides: Any) -> Any:
+    import json
+
+    from types import SimpleNamespace as _NS
+
+    class _Response:
+        status = 200
+
+    async def _upload(**kwargs: Any) -> Any:
+        return _Response()
+
+    async def _read_bytes(response: Any) -> bytes:
+        return json.dumps(
+            {
+                "url": "https://mmg.whatsapp.net/thumbnail-link/x",
+                "direct_path": "/v/hq-thumb",
+            }
+        ).encode("utf-8")
+
+    transfer = _NS(upload_stream=_upload, read_response_bytes=_read_bytes)
+
+    async def _conn() -> Any:
+        return _NS(auth="auth-token", hosts=[_NS(hostname="mmg.whatsapp.net")])
+
+    class _Clock:
+        def now_ms(self) -> int:
+            return 1_700_000_000_000
+
+        def now_seconds(self) -> int:
+            return 1_700_000_000
+
+    kwargs: dict[str, Any] = {
+        "media_transfer": transfer,
+        "get_media_conn": _conn,
+        "server_clock": _Clock(),
+    }
+    kwargs.update(overrides)
+    return _deps(**kwargs)
+
+
+async def test_resolve_uploads_hq_thumbnail_for_oversize_bytes() -> None:
+    async def fetch(fetch_input: WaLinkPreviewFetchInput) -> Any:
+        return WaLinkPreviewResolved(
+            matched_text="https://example.com/big",
+            thumbnail_bytes=b"\xff" * (INLINE_THUMBNAIL_MAX_BYTES + 1),
+            thumbnail_width=200,
+            thumbnail_height=100,
         )
+
+    result = await resolve_link_preview(
+        "go https://example.com/big", None, _hq_deps(fetcher=fetch)
+    )
+    assert result is not None
+    fields = result.thumbnail_fields
+    assert fields["thumbnailDirectPath"] == "/v/hq-thumb"
+    assert len(fields["thumbnailSha256"]) == 32
+    assert len(fields["thumbnailEncSha256"]) == 32
+    assert len(fields["mediaKey"]) == 32
+    assert fields["thumbnailWidth"] == 200
+    assert fields["thumbnailHeight"] == 100
+    assert "jpegThumbnail" not in fields
+
+
+async def test_resolve_uploads_hq_thumbnail_plaintext_for_newsletter() -> None:
+    async def fetch(fetch_input: WaLinkPreviewFetchInput) -> Any:
+        return WaLinkPreviewResolved(
+            matched_text="https://example.com/big",
+            thumbnail_bytes=b"\xff" * (INLINE_THUMBNAIL_MAX_BYTES + 1),
+        )
+
+    result = await resolve_link_preview(
+        "go https://example.com/big",
+        None,
+        _hq_deps(fetcher=fetch, surface="newsletter"),
+    )
+    assert result is not None
+    fields = result.thumbnail_fields
+    assert fields["thumbnailDirectPath"] == "/v/hq-thumb"
+    assert len(fields["thumbnailSha256"]) == 32
+    assert "thumbnailEncSha256" not in fields
+    assert "mediaKey" not in fields
+
+
+async def test_resolve_drops_thumbnail_on_upload_failure() -> None:
+    from types import SimpleNamespace as _NS
+
+    class _FailingResponse:
+        status = 500
+
+    async def _failing_upload(**kwargs: Any) -> Any:
+        return _FailingResponse()
+
+    async def _empty_bytes(response: Any) -> bytes:
+        return b""
+
+    transfer = _NS(upload_stream=_failing_upload, read_response_bytes=_empty_bytes)
+
+    async def fetch(fetch_input: WaLinkPreviewFetchInput) -> Any:
+        return WaLinkPreviewResolved(
+            matched_text="https://example.com/big",
+            thumbnail_bytes=b"\xff" * (INLINE_THUMBNAIL_MAX_BYTES + 1),
+        )
+
+    result = await resolve_link_preview(
+        "go https://example.com/big",
+        None,
+        _hq_deps(fetcher=fetch, media_transfer=transfer),
+    )
+    assert result is not None
+    assert result.resolved.matched_text == "https://example.com/big"
+    assert "thumbnailDirectPath" not in result.thumbnail_fields
+    assert "jpegThumbnail" not in result.thumbnail_fields

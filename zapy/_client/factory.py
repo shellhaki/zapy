@@ -448,6 +448,9 @@ def build_wa_client_dependencies(
     WaMediaTransferClient = _load_or_missing(
         "zapy._media.transfer.client:WaMediaTransferClient", "zapy._media (L11)"
     )
+    WaMediaTransferClientOptions = _load_or_missing(
+        "zapy._media.types:WaMediaTransferClientOptions", "zapy._media (L11)"
+    )
     WaMessageClient = _load("zapy._message.client:WaMessageClient")
     SenderKeyManager = _load("zapy._signal.group.manager:SenderKeyManager")
     SignalProtocol = _load("zapy._signal.session.protocol:SignalProtocol")
@@ -577,8 +580,8 @@ def build_wa_client_dependencies(
         "zapy._message.messaging.messages:WaMediaMessageOptions"
     )
     get_client_media_conn = _load_or_missing(
-        "zapy._message.messaging.messages:get_client_media_conn",
-        "zapy._message.messaging.messages:get_client_media_conn (L11)",
+        "zapy._message.messaging.messages:get_media_conn",
+        "zapy._message.messaging.messages:get_media_conn (L11)",
     )
     create_default_link_preview_fetcher = _load(
         "zapy._message.addons.link_preview.fetcher:create_default_link_preview_fetcher"
@@ -688,26 +691,28 @@ def build_wa_client_dependencies(
         )
     )
     media_transfer = WaMediaTransferClient(
-        logger=logger,
-        default_timeout_ms=options.media_timeout_ms,
-        default_upload_agent=to_proxy_agent(
-            options.proxy.get("mediaUpload")
-            if isinstance(options.proxy, dict)
-            else getattr(options.proxy, "media_upload", None)
+        WaMediaTransferClientOptions(
+            logger=logger,
+            default_timeout_ms=options.media_timeout_ms,
+            default_upload_agent=to_proxy_agent(
+                options.proxy.get("mediaUpload")
+                if isinstance(options.proxy, dict)
+                else getattr(options.proxy, "media_upload", None)
+            )
+            if options.proxy is not None
+            else None,
+            default_download_agent=to_proxy_agent(
+                options.proxy.get("mediaDownload")
+                if isinstance(options.proxy, dict)
+                else getattr(options.proxy, "media_download", None)
+            )
+            if options.proxy is not None
+            else None,
+            skip_mac_verification=bool(
+                options.dangerous
+                and getattr(options.dangerous, "disable_media_mac_verification", False)
+            ),
         )
-        if options.proxy is not None
-        else None,
-        default_download_agent=to_proxy_agent(
-            options.proxy.get("mediaDownload")
-            if isinstance(options.proxy, dict)
-            else getattr(options.proxy, "media_download", None)
-        )
-        if options.proxy is not None
-        else None,
-        skip_mac_verification=bool(
-            options.dangerous
-            and getattr(options.dangerous, "disable_media_mac_verification", False)
-        ),
     )
 
     link_preview_options = options.link_preview or {}
