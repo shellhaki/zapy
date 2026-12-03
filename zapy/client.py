@@ -641,7 +641,9 @@ class Client:
             if self._store is not None
             else _resolve_default_store(self._session, self._store_path)
         )
-        return WaClient(WaClientOptions(store=store, session_id=self._session))
+        return WaClient(
+            WaClientOptions(store=_as_bundle_store(store), session_id=self._session)
+        )
 
     def _require_inner(self) -> Any:
         """Return the inner client or raise a not-started error."""
@@ -821,6 +823,35 @@ class Client:
                 return
             task = loop.create_task(_await_handler(handler, result))
             task.add_done_callback(_log_task_outcome)
+
+
+def _as_bundle_store(store: Any) -> Any:
+    """Return a ``create_store()`` bundle for the inner client.
+
+    The inner client needs ``store.session(session_id)``; public stores
+    (``SqliteStore``/``MemoryStore``/``JsonFileStore``) expose per-domain
+    attributes instead, so they are adapted through ``to_backend()``
+    (one store backs one session). Objects that already quack like a
+    bundle pass through untouched (tests, embedding).
+    """
+    if callable(getattr(store, "session", None)):
+        return store
+    from zapy._store.create_store import WaCreateStoreOptions, create_store
+    from zapy.stores.base import CACHE_BACKEND_DOMAINS, STORE_BACKEND_DOMAINS
+
+    to_backend = getattr(store, "to_backend", None)
+    backend = to_backend() if callable(to_backend) else None
+    if backend is None:
+        from zapy.stores.base import to_wa_backend
+
+        backend = to_wa_backend(store)
+    return create_store(
+        WaCreateStoreOptions(
+            backends={"public": backend},
+            providers={domain: "public" for domain in STORE_BACKEND_DOMAINS},
+            cache_providers={domain: "public" for domain in CACHE_BACKEND_DOMAINS},
+        )
+    )
 
 
 async def _await_handler(handler: EventHandler, awaitable: Any) -> None:

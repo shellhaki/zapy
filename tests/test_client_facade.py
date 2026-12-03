@@ -27,8 +27,9 @@ from zapy._message.types import (
     WaSendVideoMessage,
 )
 from zapy._transport.types import BinaryNode
-from zapy.client import Client
+from zapy.client import Client, _as_bundle_store
 from zapy.events import Message
+from zapy.stores.memory import MemoryStore
 
 
 class FakeMessageCoordinator:
@@ -549,3 +550,24 @@ async def test_request_pairing_code_rejects_empty() -> None:
     client, _fake = _client()
     with pytest.raises(ValueError, match="must contain digits"):
         await client.request_pairing_code("  +--  ")
+
+
+async def test_public_store_adapts_to_session_bundle() -> None:
+    """``Client(store=MemoryStore())`` yields a callable ``session(id)``.
+
+    Regression: the inner client calls ``store.session(session_id)``,
+    but public stores expose ``.session`` as a domain instance, so the
+    facade must adapt them through ``create_store`` first.
+    """
+    bundle = _as_bundle_store(MemoryStore())
+    assert callable(bundle.session)
+    session = bundle.session("s1")
+    await session.auth.save(SimpleNamespace(me_jid="me@s.whatsapp.net"))
+    loaded = await session.auth.load()
+    assert loaded.me_jid == "me@s.whatsapp.net"
+
+
+async def test_bundle_store_passes_through_untouched() -> None:
+    """Objects with a callable ``session`` are used as-is (embedding)."""
+    bundle = SimpleNamespace(session=lambda session_id: ("ok", session_id))
+    assert _as_bundle_store(bundle) is bundle
