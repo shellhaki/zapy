@@ -11,10 +11,6 @@ on:
       - ".github/workflows/docs.yml"
   workflow_dispatch:
 
-concurrency:
-  group: docs
-  cancel-in-progress: true
-
 # Deploys to GitHub Pages on every push (enable once: repo Settings →
 # Pages → Source: "GitHub Actions"). Cloudflare stays available for
 # manual deploys from your logged-in terminal:
