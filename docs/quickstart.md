@@ -29,6 +29,10 @@ Scan the printed QR with **WhatsApp → Settings → Linked devices →
 Link a device**. The credentials persist — later runs reconnect without
 pairing.
 
+> The QR renders as a scannable terminal code with the optional `qr`
+> extra (`uv pip install "shellzapy[qr]"`); otherwise the raw code
+> prints with the same hint.
+
 ## 3. Send your first message
 
 ```python

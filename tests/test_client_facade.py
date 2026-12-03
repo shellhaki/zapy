@@ -8,6 +8,7 @@ isolation, phone-number normalization, and stable error codes.
 from __future__ import annotations
 
 import asyncio
+import sys
 from types import SimpleNamespace
 from typing import Any
 
@@ -27,8 +28,8 @@ from zapy._message.types import (
     WaSendVideoMessage,
 )
 from zapy._transport.types import BinaryNode
-from zapy.client import Client, _as_bundle_store
-from zapy.events import Message
+from zapy.client import Client, _as_bundle_store, _print_qr
+from zapy.events import Message, QrUpdate
 from zapy.stores.memory import MemoryStore
 
 
@@ -571,3 +572,23 @@ async def test_bundle_store_passes_through_untouched() -> None:
     """Objects with a callable ``session`` are used as-is (embedding)."""
     bundle = SimpleNamespace(session=lambda session_id: ("ok", session_id))
     assert _as_bundle_store(bundle) is bundle
+
+
+def test_print_qr_renders_scannable_blocks(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The default QR hook renders terminal blocks, not the raw blob."""
+    _print_qr(QrUpdate(qr="2@abc,def,ghi"))
+    out = capsys.readouterr().out
+    assert "Scan this QR code" in out
+    assert "█" in out and "2@abc" not in out
+
+
+def test_print_qr_falls_back_without_segno(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without ``segno`` the raw code prints with an install hint."""
+    monkeypatch.setitem(sys.modules, "segno", None)
+    _print_qr(QrUpdate(qr="2@abc,def"))
+    out = capsys.readouterr().out
+    assert "2@abc,def" in out and "shellzapy[qr]" in out

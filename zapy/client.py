@@ -127,9 +127,19 @@ def _resolve_default_store(session: str, store_path: str | None) -> Any:
 
 
 def _print_qr(update: _events.QrUpdate) -> None:
-    """Default QR hook: print the QR string with scan instructions."""
+    """Default QR hook: render a scannable terminal QR with instructions.
+
+    Uses ``segno`` when installed (``uv pip install "shellzapy[qr]"``);
+    otherwise prints the raw code with the same hint.
+    """
     print("Scan this QR code with WhatsApp (Linked devices):")
-    print(update.qr)
+    try:
+        import segno
+    except ImportError:
+        print(update.qr)
+        print('Tip: "uv pip install shellzapy[qr]" renders a scannable QR.')
+        return
+    segno.make(update.qr or "").terminal(compact=True, border=1)
 
 
 class Client:

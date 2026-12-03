@@ -31,6 +31,9 @@ dev = [
   "grpcio-tools",
   "types-protobuf",
 ]
+qr = [
+  "segno>=1.5",
+]
 
 [dependency-groups]
 dev = [
@@ -40,6 +43,7 @@ dev = [
   "mypy>=1.10",
   "grpcio-tools>=1.60",
   "types-protobuf>=5",
+  "segno>=1.5",
 ]
 
 [tool.pytest.ini_options]
