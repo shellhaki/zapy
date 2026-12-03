@@ -45,12 +45,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: astral-sh/setup-uv@v5
         with:
           python-version: "3.12"
-      - run: pip install .
+      - run: uv build -o /tmp/dist
+      - run: uv venv /tmp/icheck && uv pip install --python /tmp/icheck/bin/python /tmp/dist/*.whl
       - run: >
-          python -c "from zapy import Client;
+          /tmp/icheck/bin/python -c "from zapy import Client;
           from zapy._transport.noise.client_payload import _WA_VERSION;
           print('zapy', _WA_VERSION, Client)"
 
