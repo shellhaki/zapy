@@ -5,17 +5,19 @@ Thanks for helping out. Small, focused pull requests beat big ones.
 ## Setup
 
 ```bash
-uv sync
-uv run pytest
+uv sync   # creates .venv and installs everything (Python 3.12 via .python-version)
 ```
+
+`uv.lock` is committed — CI runs `uv sync --frozen`, so what you test is
+what CI tests.
 
 ## Checks (run all before pushing)
 
 ```bash
-ruff check .
-ruff format --check zapy scripts tests   # only these trees are format-gated
-mypy zapy scripts tests
-pytest -m "not integration"
+uv run ruff check .
+uv run ruff format --check zapy tests scripts   # only these trees are format-gated
+uv run mypy zapy scripts tests
+uv run pytest -m "not integration"
 ```
 
 Unit tests never touch the network — golden vectors in `tests/vectors/`

@@ -69,8 +69,9 @@ example in [zapy-chatbot](https://github.com/shellhaki/zapy-chatbot)
 ## Developing
 
 ```bash
-uv sync
-uv run pytest
+uv sync            # creates .venv, installs zapy + dev tools (Python 3.12)
+uv run pytest      # unit suite (offline: golden vectors + fake server)
+uv run ruff check . && uv run mypy zapy scripts tests
 ```
 
 Protocol behavior is verified against the zapo-js reference implementation
