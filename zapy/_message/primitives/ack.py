@@ -3,14 +3,12 @@
 The message-layer ``<ack>`` / ``<receipt>`` builders mirror the ``message``,
 ``delivery``, ``retry`` and ``server_error`` branches of ``buildAckNode`` /
 ``buildReceiptNode`` in ``src/transport/node/builders/global.ts``; they travel
-with the consumer layer (see ``PORTING_STATUS.md``) until the transport layer
-ports them.
+with the consumer layer.
 
-TEMPORARY (sibling layers not yet ported): the ``WA_*`` tables below are
-verbatim copies of ``src/protocol/message.ts`` and the JID helpers are
-verbatim ports of the used parts of ``src/protocol/jid.ts``. They move to
-their canonical modules (``zapy._protocol.*``) once those land; the call sites
-already match the canonical shapes.
+The ``WA_*`` tables below mirror the protocol vocabulary, and the JID
+helpers mirror the used parts of the address helpers. They move to
+their canonical modules (``zapy._protocol.*``); the call sites already
+match the canonical shapes.
 """
 
 from __future__ import annotations

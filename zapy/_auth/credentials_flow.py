@@ -1,8 +1,8 @@
 """Credential lifecycle and comms-config building (mirrors ``credentials-flow.ts``).
 
-Web sessions only. Mobile transport (`WaMobile*`) is out of scope for this
-port (see ``PORTING_STATUS.md``): any credentials carrying ``device_info`` or
-an explicit ``mobile_transport`` raise ``NotImplementedError``.
+Web sessions only. Mobile transport (`WaMobile*`) is out of scope:
+any credentials carrying ``device_info`` or an explicit
+``mobile_transport`` raise ``NotImplementedError``.
 """
 
 from __future__ import annotations
@@ -30,8 +30,7 @@ from zapy._transport.proxy import to_proxy_agent, to_proxy_dispatcher
 from zapy._util.primitives import parse_optional_int, to_error
 
 _MOBILE_UNSUPPORTED = (
-    "mobile transport is not supported by zapy "
-    "(see PORTING_STATUS.md non-goals: WaMobile*)"
+    "mobile transport is not supported by zapy (WaMobile* flows are out of scope)"
 )
 _MAX_SAFE_INTEGER = 2**53 - 1
 

@@ -79,7 +79,7 @@ Protocol behavior is verified against the zapo-js reference implementation
 
 `ruff` and `mypy --strict` must be clean; unit tests stay offline
 (golden vectors and the fake server). See [AGENTS.md](AGENTS.md) for
-conventions, and `PORTING_STATUS.md` for module coverage.
+conventions, and [CHANGELOG.md](CHANGELOG.md) for release history.
 
 > Unofficial implementation of a Meta-owned protocol. Accounts used for
 > testing can be banned; use a dedicated number. See

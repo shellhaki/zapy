@@ -16,8 +16,7 @@ the kind upstream's own ``generate-proto.cjs`` already does (it rewrites
    that enum already contains a zero. Only additions, no renames or renumbers.
 
 Enum *numbers* never change, so wire behavior is identical; only Python-side
-symbol names differ from the TS surface. This is logged in PORTING_STATUS.md
-as an open review item.
+symbol names differ from the reference surface.
 """
 
 from __future__ import annotations

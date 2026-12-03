@@ -27,9 +27,7 @@ def build_ack_node(
 ) -> BinaryNode:
     """Notification ack: ``<ack to class=notification [type] [id] [participant]/>``."""
     if kind != "notification":
-        raise NotImplementedError(
-            "only notification acks are ported so far (see PORTING_STATUS.md)"
-        )
+        raise NotImplementedError("only notification acks are supported so far")
     attrs: dict[str, str] = {
         "to": node.attrs.get("from", _defaults.HOST_DOMAIN),
         "class": WA_NODE_TAGS["NOTIFICATION"],
