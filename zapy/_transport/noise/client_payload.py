@@ -1,7 +1,7 @@
 """Login/registration handshake payloads (mirrors ``WaClientPayload.ts``).
 
-Version strings default to the vendored ``spec/version/version.json``,
-exactly like the TS ``WA_VERSION`` import.
+Version strings default to the vendored ``version.json`` shipped inside
+this package, exactly like the TS ``WA_VERSION`` import.
 """
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ import json
 import locale
 import re
 import sys
-from pathlib import Path
+from importlib import resources as _resources
 
 from zapy._crypto.core.primitives import md5_bytes
 from zapy._proto import WAProto_pb2
@@ -20,10 +20,21 @@ from zapy._transport.noise.types import (
 )
 from zapy._util.bytes import int_to_bytes
 
-_ROOT = Path(__file__).resolve().parents[3]
-_WA_VERSION: str = json.loads(
-    (_ROOT / "spec" / "version" / "version.json").read_text(encoding="utf-8")
-)["waWeb"]
+
+def _load_wa_version() -> str:
+    """Read the vendored WhatsApp Web version (ships inside the wheel)."""
+    data = json.loads(
+        _resources.files("zapy._transport.noise")
+        .joinpath("version.json")
+        .read_text(encoding="utf-8")
+    )
+    version = data.get("waWeb")
+    if not isinstance(version, str) or not version:
+        raise ValueError("vendored version.json has no waWeb version string")
+    return version
+
+
+_WA_VERSION: str = _load_wa_version()
 
 _MAX_SAFE_INTEGER = 2**53 - 1
 _OS_VERSION_RE = re.compile(r"^[0-9.]+$")

@@ -37,6 +37,21 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: pytest -m "not integration"
 
+  install-check:
+    # Non-editable install: proves packaging ships everything runtime
+    # needs (vendored data files, implicit resources) outside the repo.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install .
+      - run: >
+          python -c "from zapy import Client;
+          from zapy._transport.noise.client_payload import _WA_VERSION;
+          print('zapy', _WA_VERSION, Client)"
+
   integration:
     runs-on: ubuntu-latest
     steps:
