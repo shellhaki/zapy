@@ -459,7 +459,7 @@ class WaNoiseSession:
         timeout_s = self._handshake_frame_timeout_ms / 1000
         try:
             return await asyncio.wait_for(asyncio.shield(waiter), timeout_s)
-        except TimeoutError:
+        except asyncio.TimeoutError:
             if self._handshake_waiter is waiter:
                 self._handshake_waiter = None
                 self._handshake_rejecter = None
