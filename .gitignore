@@ -21,3 +21,10 @@ auth.json
 .ruff_cache/
 coverage.xml
 htmlcov/
+
+# built docs (deployed from CI/your terminal, never committed)
+site/
+# wrangler local state
+.wrangler/
+# uv
+.uv/
