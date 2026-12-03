@@ -30,7 +30,7 @@ _fallback_registries: dict[int, _PluginRegistry] = {}
 class WaClientPluginInstallInput:
     """Installation inputs (mirrors ``WaClientPluginInstallInput``)."""
 
-    options: dict[str, Any]
+    options: Any
     logger: Any
     stores: Any
     deps: Any

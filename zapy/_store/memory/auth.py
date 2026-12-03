@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from zapy._auth.types import WaAuthCredentials
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from zapy._auth.types import WaAuthCredentials
 
 
 class WaAuthMemoryStore:

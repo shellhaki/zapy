@@ -42,7 +42,7 @@ def _client(
 ) -> WaMessageClient:
     calls = {"index": 0}
 
-    def query(node: BinaryNode, timeout_ms: float | None) -> BinaryNode:
+    async def query(node: BinaryNode, timeout_ms: float | None) -> BinaryNode:
         assert node.tag == "message"
         assert timeout_ms == 10_000
         outcome = script[calls["index"]]
@@ -94,16 +94,17 @@ def test_ack_helpers_reject_plain_acks_and_unknown_tags() -> None:
     )
 
 
-def test_publish_node_returns_ack_metadata_on_first_attempt() -> None:
+async def test_publish_node_returns_ack_metadata_on_first_attempt() -> None:
     sent: list[BinaryNode] = []
     client = _client(
         [_ack({"id": "A", "t": "12", "phash": "ph", "addressing_mode": "lid"})],
         sent,
     )
-    result = client.publish_node(_message_node())
+    result = await client.publish_node(_message_node())
     assert result.id == "A"
     assert result.attempts == 1
     assert result.ack_node is not None and result.ack_node.attrs["id"] == "A"
+    assert result.ack is not None
     assert result.ack.t == "12"
     assert result.ack.phash == "ph"
     assert result.ack.addressing_mode == "lid"
@@ -113,37 +114,37 @@ def test_publish_node_returns_ack_metadata_on_first_attempt() -> None:
     assert sent == []
 
 
-def test_publish_node_retries_timeout_errors_then_succeeds() -> None:
+async def test_publish_node_retries_timeout_errors_then_succeeds() -> None:
     sent: list[BinaryNode] = []
     client = _client(
         [TimeoutError("socket closed"), _ack({"id": "B"})],
         sent,
     )
-    result = client.publish_node(_message_node())
+    result = await client.publish_node(_message_node())
     assert result.id == "B"
     assert result.attempts == 2
 
 
-def test_publish_node_retries_retryable_nack_then_succeeds() -> None:
+async def test_publish_node_retries_retryable_nack_then_succeeds() -> None:
     sent: list[BinaryNode] = []
     client = _client(
         [_ack({"id": "C", "type": "error", "code": "503"}), _ack({"id": "C"})],
         sent,
     )
-    result = client.publish_node(_message_node())
+    result = await client.publish_node(_message_node())
     assert result.attempts == 2
     assert result.ack_node is not None
     assert result.ack_node.attrs.get("code") is None
 
 
-def test_publish_node_raises_non_retryable_nack_without_retry() -> None:
+async def test_publish_node_raises_non_retryable_nack_without_retry() -> None:
     sent: list[BinaryNode] = []
     client = _client([_ack({"id": "D", "type": "error", "code": "400"})], sent)
     with pytest.raises(MessagePublishNackError, match="negative publish ack"):
-        client.publish_node(_message_node())
+        await client.publish_node(_message_node())
 
 
-def test_publish_node_exhausts_attempts_and_raises_last_error() -> None:
+async def test_publish_node_exhausts_attempts_and_raises_last_error() -> None:
     sent: list[BinaryNode] = []
     client = _client(
         [TimeoutError("timeout 1"), TimeoutError("timeout 2")],
@@ -151,32 +152,36 @@ def test_publish_node_exhausts_attempts_and_raises_last_error() -> None:
         max_attempts=2,
     )
     with pytest.raises(TimeoutError, match="timeout 2"):
-        client.publish_node(_message_node())
+        await client.publish_node(_message_node())
 
 
-def test_publish_node_rejects_invalid_tag_and_options() -> None:
+async def test_publish_node_rejects_invalid_tag_and_options() -> None:
     sent: list[BinaryNode] = []
     client = _client([], sent)
     with pytest.raises(ValueError, match="invalid node tag for message publish"):
-        client.publish_node(_node("receipt", {"id": "X"}))
+        await client.publish_node(_node("receipt", {"id": "X"}))
     with pytest.raises(ValueError, match="invalid message publish options"):
-        client.publish_node(_message_node(), WaMessagePublishOptions(max_attempts=0))
+        await client.publish_node(
+            _message_node(), WaMessagePublishOptions(max_attempts=0)
+        )
     with pytest.raises(ValueError, match="invalid message publish options"):
-        client.publish_node(_message_node(), WaMessagePublishOptions(ack_timeout_ms=0))
+        await client.publish_node(
+            _message_node(), WaMessagePublishOptions(ack_timeout_ms=0)
+        )
 
 
-def test_publish_node_rejects_missing_id_and_unexpected_response() -> None:
+async def test_publish_node_rejects_missing_id_and_unexpected_response() -> None:
     sent: list[BinaryNode] = []
     client = _client([_ack({})], sent, max_attempts=1)
     with pytest.raises(ValueError, match="message publish ack node missing id"):
-        client.publish_node(_message_node())
+        await client.publish_node(_message_node())
 
     client2 = _client([_node("message", {"id": "E"})], sent, max_attempts=1)
     with pytest.raises(ValueError, match="unexpected publish response"):
-        client2.publish_node(_message_node())
+        await client2.publish_node(_message_node())
 
 
-def test_publish_node_extracts_full_ack_metadata() -> None:
+async def test_publish_node_extracts_full_ack_metadata() -> None:
     sent: list[BinaryNode] = []
     client = _client(
         [
@@ -196,25 +201,27 @@ def test_publish_node_extracts_full_ack_metadata() -> None:
         ],
         sent,
     )
-    result = client.publish_node(_message_node())
+    result = await client.publish_node(_message_node())
+    assert result.ack is not None
     assert result.ack.addressing_mode == "pn"
     assert result.ack.refresh_lid is True
     assert result.ack.count == 3
     assert result.ack.error == 421
 
 
-def test_publish_node_drops_unknown_addressing_mode() -> None:
+async def test_publish_node_drops_unknown_addressing_mode() -> None:
     sent: list[BinaryNode] = []
     client = _client([_ack({"id": "G", "addressing_mode": "bogus"})], sent)
-    result = client.publish_node(_message_node())
+    result = await client.publish_node(_message_node())
+    assert result.ack is not None
     assert result.ack.addressing_mode is None
 
 
-def test_publish_encrypted_builds_envelope_with_optional_nodes() -> None:
+async def test_publish_encrypted_builds_envelope_with_optional_nodes() -> None:
     sent: list[BinaryNode] = []
     seen: list[BinaryNode] = []
 
-    def query(node: BinaryNode, timeout_ms: float | None) -> BinaryNode:
+    async def query(node: BinaryNode, timeout_ms: float | None) -> BinaryNode:
         seen.append(node)
         return _ack({"id": "ENC1"})
 
@@ -227,7 +234,7 @@ def test_publish_encrypted_builds_envelope_with_optional_nodes() -> None:
     )
     meta = BinaryNode(tag="meta", attrs={"key": "v"})
     privacy = BinaryNode(tag="tctoken", attrs={})
-    result = client.publish_encrypted(
+    result = await client.publish_encrypted(
         WaEncryptedMessageInput(
             to="5511999999999@s.whatsapp.net",
             enc_type="pkmsg",
@@ -256,10 +263,10 @@ def test_publish_encrypted_builds_envelope_with_optional_nodes() -> None:
     assert node.content[3] is privacy
 
 
-def test_publish_encrypted_omits_zero_count_and_defaults_type() -> None:
+async def test_publish_encrypted_omits_zero_count_and_defaults_type() -> None:
     seen: list[BinaryNode] = []
 
-    def query(node: BinaryNode, timeout_ms: float | None) -> BinaryNode:
+    async def query(node: BinaryNode, timeout_ms: float | None) -> BinaryNode:
         seen.append(node)
         return _ack({"id": "E2"})
 
@@ -270,7 +277,7 @@ def test_publish_encrypted_omits_zero_count_and_defaults_type() -> None:
         default_max_attempts=1,
         default_retry_delay_ms=0,
     )
-    client.publish_encrypted(
+    await client.publish_encrypted(
         WaEncryptedMessageInput(
             to="x@s.whatsapp.net",
             enc_type="msg",

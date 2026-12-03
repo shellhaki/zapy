@@ -15,10 +15,13 @@ from __future__ import annotations
 
 import dataclasses
 import importlib
+import inspect
 from collections.abc import Awaitable, Callable
+from types import SimpleNamespace
 from dataclasses import dataclass, field
 from typing import Any
 
+from zapy._auth.types import WaAuthClientOptions, WaSuccessPersistAttributes
 from zapy._infra.log import Logger
 from zapy._protocol import defaults as _defaults
 from zapy._protocol.device_identity import (
@@ -26,10 +29,11 @@ from zapy._protocol.device_identity import (
     resolve_wa_device_identity,
 )
 from zapy._store.create_store import WaStoreSession
+from zapy._transport.comms import WaComms
 from zapy._transport.proxy import is_proxy_agent, is_proxy_dispatcher
 from zapy._transport.types import BinaryNode
 
-from zapy._client.types import WaClientOptions
+from zapy._client.types import WaClientOptions, WaIncomingNodeHandlerRegistration
 
 __all__ = [
     "WaClientBase",
@@ -263,29 +267,191 @@ def _load(symbol_path: str) -> Any:
     return getattr(importlib.import_module(module_name), attr)
 
 
+class _MissingSibling:
+    """Placeholder for a not-yet-ported layer (L11 media, L12 app-state).
+
+    Instantiation accepts anything so client construction succeeds; any
+    real use raises a clear error pointing at the owning layer.
+    """
+
+    def __init__(self, path: str) -> None:
+        self._path = path
+
+    def __call__(self, *args: Any, **kwargs: Any) -> "_MissingSibling":
+        return self
+
+    def __getattr__(self, item: str) -> Any:
+        if item.startswith("__") and item.endswith("__"):
+            raise AttributeError(item)
+        raise NotImplementedError(
+            f"{self._path}: not ported yet, see PORTING_STATUS.md"
+        )
+
+
+def _load_or_missing(symbol_path: str, layer: str) -> Any:
+    """Like :func:`_load`, but returns a clear placeholder when absent."""
+    try:
+        return _load(symbol_path)
+    except (ImportError, AttributeError):
+        return _MissingSibling(layer)
+
+
+class _PendingMexSocket:
+    """Stand-in MEX socket: construction succeeds, use raises."""
+
+    def __init__(self, reason: str = "mex transport: not ported yet") -> None:
+        self._reason = reason
+
+    async def run_mex_query(self, op_key: str, variables: dict[str, Any]) -> Any:
+        raise NotImplementedError(self._reason)
+
+
+@dataclasses.dataclass(frozen=True)
+class _DirtySyncRuntime:
+    """Adapter mapping the factory dict onto :class:`WaDirtySyncRuntime`."""
+
+    logger: Any
+    query_with_context: Any
+    get_current_credentials: Any
+    sync_app_state: Any
+    generate_usync_sid: Any
+    sync_account_privacy: Any
+    emit_blocklist: Any
+    newsletter_list_subscribed: Any = None
+
+
+class _PassiveTasksRuntime:
+    """Adapt factory pieces to the passive-tasks runtime (mirrors the TS adapter)."""
+
+    def __init__(
+        self,
+        *,
+        query_with_context: Any,
+        auth_client: Any,
+        node_orchestrator: Any,
+        receipt_queue: Any,
+        get_current_credentials: Any,
+        ab_props_coordinator: Any,
+        mark_online_on_connect: bool,
+    ) -> None:
+        self._query_with_context = query_with_context
+        self._auth_client = auth_client
+        self._node_orchestrator = node_orchestrator
+        self._receipt_queue = receipt_queue
+        self._get_current_credentials = get_current_credentials
+        self._ab_props_coordinator = ab_props_coordinator
+        self._mark_online_on_connect = mark_online_on_connect
+
+    async def query_with_context(
+        self,
+        context: str,
+        node: BinaryNode,
+        timeout_ms: float | None = None,
+        context_data: dict[str, Any] | None = None,
+        options: Any = None,
+    ) -> BinaryNode:
+        result = await self._query_with_context(
+            context, node, timeout_ms, context_data, options
+        )
+        assert isinstance(result, BinaryNode)
+        return result
+
+    def get_current_credentials(self) -> Any:
+        return self._get_current_credentials()
+
+    async def persist_server_has_pre_keys(self, value: bool) -> None:
+        await self._auth_client.persist_server_has_pre_keys(value)
+
+    async def send_node_direct(self, node: BinaryNode) -> None:
+        await self._node_orchestrator.send_node(node)
+
+    def take_dangling_receipts(self) -> list[BinaryNode]:
+        taken = self._receipt_queue.take()
+        assert isinstance(taken, list)
+        return taken
+
+    def requeue_dangling_receipt(self, node: BinaryNode) -> None:
+        self._receipt_queue.enqueue(node)
+
+    def should_queue_dangling_receipt(
+        self, node: BinaryNode, error: BaseException
+    ) -> bool:
+        return bool(self._receipt_queue.should_queue(node, error))
+
+    def sync_ab_props(self) -> None:
+        self._ab_props_coordinator.sync()
+
+    async def send_initial_presence(self) -> None:
+        from zapy._transport.node.builders.presence import (
+            BuildPresenceNodeInput,
+            build_presence_node,
+        )
+
+        credentials = self._get_current_credentials()
+        name = (
+            credentials.get("me_display_name")
+            if isinstance(credentials, dict)
+            else getattr(credentials, "me_display_name", None)
+        )
+        if self._mark_online_on_connect:
+            node = build_presence_node(BuildPresenceNodeInput(name=name))
+        else:
+            node = build_presence_node(
+                BuildPresenceNodeInput(type="unavailable", name=name)
+            )
+        await self._node_orchestrator.send_node(node)
+
+
+@dataclasses.dataclass(frozen=True)
+class _AuthSocketShim:
+    """Adapt runtime send/query callables to :class:`AuthClientSocket`."""
+
+    _send: Any
+    _query_fn: Any
+
+    async def send_node(self, node: BinaryNode) -> None:
+        result = self._send(node)
+        if inspect.isawaitable(result):
+            await result
+
+    async def query(
+        self, node: BinaryNode, timeout_ms: float | None = None
+    ) -> BinaryNode:
+        result = await self._query_fn(node, timeout_ms)
+        assert isinstance(result, BinaryNode)
+        return result
+
+
 def build_wa_client_dependencies(
     base: WaClientBase, runtime: WaClientBuildRuntime
 ) -> WaClientDependencies:
     """Wire the coordinator graph (mirrors ``buildWaClientDependencies``).
 
     Every coordinator class is loaded lazily from its canonical
-    ``zapy`` path; the call raises :class:`ImportError` naming the first
-    sibling module that has not landed yet. Construction arguments mirror
-    the oracle one-to-one (snake_cased).
+    ``zapy`` path. Not-yet-ported layers (L11 media, L12 app-state) resolve
+    to placeholders that raise :class:`NotImplementedError` only when used;
+    mobile transport raises immediately as an explicit non-goal.
+    Construction arguments mirror the oracle one-to-one (snake_cased).
     """
     options = base.options
     logger = base.logger
     session_store = base.session_store
 
     WaReceiptQueue = _load("zapy._client.connection.receipt_queue:WaReceiptQueue")
-    create_server_clock = _load("zapy._util.clock:create_server_clock")
+    create_server_clock = _load("zapy._message.messaging:create_server_clock")
     WaNodeTransport = _load("zapy._transport.node.transport:WaNodeTransport")
     WaNodeOrchestrator = _load("zapy._transport.node.orchestrator:WaNodeOrchestrator")
-    WaKeepAlive = _load("zapy._transport.node.keep_alive:WaKeepAlive")
-    WaMediaTransferClient = _load("zapy._media.transfer.client:WaMediaTransferClient")
+    WaKeepAlive = _load("zapy._transport.keepalive.keep_alive:WaKeepAlive")
+    WaKeepAliveOptions = _load(
+        "zapy._transport.keepalive.keep_alive:WaKeepAliveOptions"
+    )
+    WaMediaTransferClient = _load_or_missing(
+        "zapy._media.transfer.client:WaMediaTransferClient", "zapy._media (L11)"
+    )
     WaMessageClient = _load("zapy._message.client:WaMessageClient")
-    SenderKeyManager = _load("zapy._signal.group.sender_key_manager:SenderKeyManager")
+    SenderKeyManager = _load("zapy._signal.group.manager:SenderKeyManager")
     SignalProtocol = _load("zapy._signal.session.protocol:SignalProtocol")
+    SignalProtocolStores = _load("zapy._signal.session.protocol:SignalProtocolStores")
     SignalDigestSyncApi = _load("zapy._signal.api.digest_sync:SignalDigestSyncApi")
     SignalDeviceSyncApi = _load("zapy._signal.api.device_sync:SignalDeviceSyncApi")
     SignalIdentitySyncApi = _load(
@@ -300,17 +466,30 @@ def build_wa_client_dependencies(
         "zapy._signal.session.resolver:create_signal_session_resolver"
     )
     WaAuthClient = _load("zapy._auth.auth_client:WaAuthClient")
+    WaAuthClientCallbacks = _load("zapy._auth.auth_client:WaAuthClientCallbacks")
+    WaAuthClientDeps = _load("zapy._auth.auth_client:WaAuthClientDeps")
     WaMessageDispatchCoordinator = _load(
         "zapy._client.coordinators.message_dispatch:WaMessageDispatchCoordinator"
     )
+    WaMessageDispatchOptions = _load(
+        "zapy._client.coordinators.message_dispatch:WaMessageDispatchOptions"
+    )
     WaMessageCoordinator = _load(
         "zapy._client.coordinators.message:WaMessageCoordinator"
+    )
+    WaMessageCoordinatorDeps = _load(
+        "zapy._client.coordinators.message:WaMessageCoordinatorDeps"
     )
     create_presence_coordinator = _load(
         "zapy._client.coordinators.presence:create_presence_coordinator"
     )
     WaRetryCoordinator = _load("zapy._client.coordinators.retry:WaRetryCoordinator")
-    WaAppStateSyncClient = _load("zapy._appstate.sync.client:WaAppStateSyncClient")
+    WaRetryCoordinatorOptions = _load(
+        "zapy._client.coordinators.retry:WaRetryCoordinatorOptions"
+    )
+    WaAppStateSyncClient = _load_or_missing(
+        "zapy._appstate.sync.client:WaAppStateSyncClient", "zapy._appstate (L12)"
+    )
     WaAppStateMutationCoordinator = _load(
         "zapy._client.coordinators.app_state_mutation:WaAppStateMutationCoordinator"
     )
@@ -346,8 +525,23 @@ def build_wa_client_dependencies(
     create_broadcast_list_coordinator = _load(
         "zapy._client.coordinators.broadcast_list:create_broadcast_list_coordinator"
     )
-    create_newsletter_coordinator = _load(
-        "zapy._client.coordinators.newsletter:create_newsletter_coordinator"
+    create_newsletter_coordinator_from_options = _load(
+        "zapy._client.coordinators.newsletter:"
+        "create_newsletter_coordinator_from_options"
+    )
+    WA_ABPROPS = _load("zapy._protocol.abprops_spec:WA_ABPROPS")
+    WA_ABPROPS_BY_CODE = _load("zapy._protocol.abprops_spec:WA_ABPROPS_BY_CODE")
+    PeerDataOperationRequesterOptions = _load(
+        "zapy._message.primitives.peer_data_operation:PeerDataOperationRequesterOptions"
+    )
+    MediaRetryRequesterOptions = _load(
+        "zapy._message.primitives.media_retry:WaMediaRetryRequesterOptions"
+    )
+    WaProfileCoordinatorOptions = _load(
+        "zapy._client.coordinators.profile:WaProfileCoordinatorOptions"
+    )
+    WaIncomingNodeCoordinatorOptions = _load(
+        "zapy._client.coordinators.incoming_node:WaIncomingNodeCoordinatorOptions"
     )
     create_privacy_coordinator = _load(
         "zapy._client.coordinators.privacy:create_privacy_coordinator"
@@ -365,31 +559,48 @@ def build_wa_client_dependencies(
         "zapy._client.coordinators.email:create_email_coordinator"
     )
     create_device_fanout_resolver = _load(
-        "zapy._client.messaging.fanout:create_device_fanout_resolver"
+        "zapy._message.messaging.fanout:create_device_fanout_resolver"
     )
     create_group_metadata_cache = _load(
-        "zapy._client.messaging.group_metadata:create_group_metadata_cache"
+        "zapy._message.messaging.group_metadata:create_group_metadata_cache"
     )
     create_app_state_sync_key_protocol = _load(
-        "zapy._client.messaging.key_protocol:create_app_state_sync_key_protocol"
+        "zapy._message.messaging.key_protocol:create_app_state_sync_key_protocol"
     )
     resolve_link_preview = _load(
-        "zapy._client.messaging.link_preview:resolve_link_preview"
+        "zapy._message.messaging.link_preview:resolve_link_preview"
     )
     build_media_message_content = _load(
-        "zapy._client.messaging.messages:build_media_message_content"
+        "zapy._message.messaging.messages:build_media_message_content"
     )
-    get_client_media_conn = _load(
-        "zapy._client.messaging.messages:get_client_media_conn"
+    WaMediaMessageOptions = _load(
+        "zapy._message.messaging.messages:WaMediaMessageOptions"
+    )
+    get_client_media_conn = _load_or_missing(
+        "zapy._message.messaging.messages:get_client_media_conn",
+        "zapy._message.messaging.messages:get_client_media_conn (L11)",
     )
     create_default_link_preview_fetcher = _load(
         "zapy._message.addons.link_preview.fetcher:create_default_link_preview_fetcher"
     )
+    DefaultLinkPreviewFetcherOptions = _load(
+        "zapy._message.addons.link_preview.fetcher:DefaultLinkPreviewFetcherOptions"
+    )
+
+    async def _unported_link_preview_download(request: Any) -> Any:
+        raise NotImplementedError(
+            "link preview download needs the media transfer layer (L11); "
+            "inject link_preview.fetcher to override"
+        )
+
     process_newsletter_live_updates = _load(
         "zapy._message.kinds.newsletter:process_newsletter_live_updates"
     )
     handle_incoming_message_ack = _load(
         "zapy._message.primitives.incoming:handle_incoming_message_ack"
+    )
+    WaIncomingMessageAckHandlerOptions = _load(
+        "zapy._message.primitives.incoming:WaIncomingMessageAckHandlerOptions"
     )
     create_media_retry_requester = _load(
         "zapy._message.primitives.media_retry:create_media_retry_requester"
@@ -455,22 +666,26 @@ def build_wa_client_dependencies(
         mobile_iq_id_format=lambda: is_mobile_primary(),
     )
     keep_alive = WaKeepAlive(
-        logger=logger,
-        node_orchestrator=node_orchestrator,
-        get_comms=lambda: (
-            connection_manager.get_comms() if connection_manager is not None else None
-        ),
-        interval_ms=options.keep_alive_interval_ms,
-        get_interval_ms=lambda: (
-            ab_props_coordinator.get_config_value("heartbeat_interval_s") * 1_000
-        ),
-        timeout_ms=options.dead_socket_timeout_ms,
-        host_domain=_defaults.HOST_DOMAIN,
-        on_clock_skew_ms=lambda clock_skew_ms: (
-            connection_manager.set_clock_skew_ms(clock_skew_ms, "keepalive")
-            if connection_manager is not None
-            else None
-        ),
+        WaKeepAliveOptions(
+            logger=logger,
+            node_orchestrator=node_orchestrator,
+            get_comms=lambda: (
+                connection_manager.get_comms()
+                if connection_manager is not None
+                else None
+            ),
+            interval_ms=options.keep_alive_interval_ms,
+            get_interval_ms=lambda: (
+                ab_props_coordinator.get_config_value("heartbeat_interval_s") * 1_000
+            ),
+            timeout_ms=options.dead_socket_timeout_ms,
+            host_domain=_defaults.HOST_DOMAIN,
+            on_clock_skew_ms=lambda clock_skew_ms: (
+                connection_manager.set_clock_skew_ms(clock_skew_ms, "keepalive")
+                if connection_manager is not None
+                else None
+            ),
+        )
     )
     media_transfer = WaMediaTransferClient(
         logger=logger,
@@ -501,14 +716,9 @@ def build_wa_client_dependencies(
         if isinstance(link_preview_options, dict)
         else getattr(link_preview_options, "fetcher", None)
     ) or create_default_link_preview_fetcher(
-        {
-            "media_transfer": media_transfer,
-            "proxy": (
-                link_preview_options.get("proxy")
-                if isinstance(link_preview_options, dict)
-                else getattr(link_preview_options, "proxy", None)
-            ),
-        }
+        DefaultLinkPreviewFetcherOptions(
+            download=_unported_link_preview_download,
+        )
     )
 
     def _link_preview_resolver(surface: Any = None) -> Any:
@@ -531,25 +741,25 @@ def build_wa_client_dependencies(
 
         return resolve
 
-    media_message_build_options: dict[str, Any] = {
-        "logger": logger,
-        "media_transfer": media_transfer,
-        "iq_timeout_ms": options.iq_timeout_ms,
-        "query_with_context": runtime.query_with_context,
-        "get_media_conn_cache": lambda: (
+    media_message_build_options = WaMediaMessageOptions(
+        logger=logger,
+        media_transfer=media_transfer,
+        iq_timeout_ms=options.iq_timeout_ms,
+        query_with_context=runtime.query_with_context,
+        get_media_conn_cache=lambda: (
             connection_manager.get_media_conn_cache()
             if connection_manager is not None
             else media_conn_cache_fallback
         ),
-        "set_media_conn_cache": lambda media_conn: (
+        set_media_conn_cache=lambda media_conn: (
             connection_manager.set_media_conn_cache(media_conn)
             if connection_manager is not None
             else None
         ),
-        "server_clock": server_clock,
-        "media": options.media,
-        "link_preview_resolver": _link_preview_resolver(),
-    }
+        server_clock=server_clock,
+        media=options.media,
+        link_preview_resolver=_link_preview_resolver(),
+    )
 
     message_client = WaMessageClient(
         logger=logger,
@@ -561,27 +771,25 @@ def build_wa_client_dependencies(
     )
     sender_key_manager = SenderKeyManager(
         session_store.sender_key,
-        {
-            "get_future_messages_max": lambda: ab_props_coordinator.get_config_value(
-                "web_signal_future_messages_max"
-            ),
-            "skip_signature_verification": bool(
-                options.dangerous
-                and getattr(
-                    options.dangerous,
-                    "disable_sender_key_signature_verification",
-                    False,
-                )
-            ),
-        },
+        get_future_messages_max=lambda: ab_props_coordinator.get_config_value(
+            "web_signal_future_messages_max"
+        ),
+        skip_signature_verification=bool(
+            options.dangerous
+            and getattr(
+                options.dangerous,
+                "disable_sender_key_signature_verification",
+                False,
+            )
+        ),
     )
     signal_protocol = SignalProtocol(
-        {
-            "signal": session_store.signal,
-            "pre_key": session_store.pre_key,
-            "session": session_store.session,
-            "identity": session_store.identity,
-        },
+        SignalProtocolStores(
+            signal=session_store.signal,
+            pre_key=session_store.pre_key,
+            session=session_store.session,
+            identity=session_store.identity,
+        ),
         logger,
     )
 
@@ -629,56 +837,53 @@ def build_wa_client_dependencies(
     )
 
     auth_client = WaAuthClient(
-        {
-            "device_browser": options.device_browser,
-            "device_os_display_name": options.device_os_display_name,
-            "device_os_version": options.device_os_version,
-            "device_platform": options.device_platform,
-            "require_full_sync": (
+        WaAuthClientOptions(
+            device_browser=options.device_browser,
+            device_os_display_name=options.device_os_display_name,
+            device_os_version=options.device_os_version,
+            device_platform=options.device_platform,
+            require_full_sync=(
                 options.history.require_full_sync
                 if options.history is not None
                 and options.history.require_full_sync is not None
                 else options.require_full_sync
             ),
-            "version": options.version,
-            "dangerous": options.dangerous,
-            "mobile_transport": options.mobile_transport,
-        },
-        {
-            "logger": logger,
-            "auth_store": session_store.auth,
-            "signal_store": session_store.signal,
-            "pre_key_store": session_store.pre_key,
-            "socket": {
-                "send_node": runtime.send_node,
-                "query": runtime.query,
-            },
-            "is_connected": lambda: (
+            version=options.version,
+            dangerous=options.dangerous,
+            mobile_transport=options.mobile_transport,
+        ),
+        WaAuthClientDeps(
+            logger=logger,
+            auth_store=session_store.auth,
+            signal_store=session_store.signal,
+            pre_key_store=session_store.pre_key,
+            socket=_AuthSocketShim(_send=runtime.send_node, _query_fn=runtime.query),
+            is_connected=lambda: (
                 connection_manager.is_connected()
                 if connection_manager is not None
                 else False
             ),
-            "callbacks": {
-                "on_qr": lambda qr, ttl_ms: runtime.emit_event(
+            callbacks=WaAuthClientCallbacks(
+                on_qr=lambda qr, ttl_ms: runtime.emit_event(
                     "auth_qr", {"qr": qr, "ttl_ms": ttl_ms}
                 ),
-                "on_pairing_code": lambda code: runtime.emit_event(
+                on_pairing_code=lambda code: runtime.emit_event(
                     "auth_pairing_code", {"code": code}
                 ),
-                "on_pairing_refresh": lambda force_manual: runtime.emit_event(
+                on_pairing_refresh=lambda force_manual: runtime.emit_event(
                     "auth_pairing_required", {"force_manual": force_manual}
                 ),
-                "on_paired": lambda credentials: (
+                on_paired=lambda credentials: (
                     runtime.emit_event("auth_paired", {"credentials": credentials}),
                     _await_server_restart_after_pairing(),
                 ),
-                "on_error": runtime.handle_error,
-                "on_passkey_required": lambda has_signer: runtime.emit_event(
+                on_error=runtime.handle_error,
+                on_passkey_required=lambda has_signer: runtime.emit_event(
                     "auth_passkey_required", {"has_signer": has_signer}
                 ),
-                "sign_passkey_assertion": options.sign_passkey_assertion,
-            },
-        },
+                sign_passkey_assertion=options.sign_passkey_assertion,
+            ),
+        ),
     )
     get_current_credentials = auth_client.get_current_credentials
 
@@ -691,14 +896,11 @@ def build_wa_client_dependencies(
         )
 
     group_coordinator = create_group_coordinator(
-        {
-            "query_with_context": runtime.query_with_context,
-            "mex_socket": {"query": runtime.query},
-        }
+        query_with_context=runtime.query_with_context,
     )
-    newsletter_coordinator = create_newsletter_coordinator(
+    newsletter_coordinator = create_newsletter_coordinator_from_options(
         {
-            "mex_socket": {"query": runtime.query},
+            "mex_socket": None,
             "send_node": runtime.send_node,
             "publish_message_node": lambda node, opts: (
                 message_dispatch.publish_message_node(node, opts)
@@ -719,38 +921,68 @@ def build_wa_client_dependencies(
         }
     )
     privacy_coordinator = create_privacy_coordinator(
-        {
-            "logger": logger,
-            "contact_store": session_store.contacts,
-            "query_with_context": runtime.query_with_context,
-            "resolve_user_jid_pair": lambda user_jid: (
-                signal_device_sync.resolve_user_jid_pair(user_jid)
-            ),
-            "get_self_lid": lambda: (
-                lambda creds: creds.get("me_lid") if isinstance(creds, dict) else None
-            )(get_current_credentials()),
-            "emit_privacy": lambda event: runtime.emit_event("privacy", event),
-        }
+        logger=logger,
+        contact_store=session_store.contacts,
+        query_with_context=runtime.query_with_context,
+        resolve_user_jid_pair=lambda user_jid: signal_device_sync.resolve_user_jid_pair(
+            user_jid
+        ),
+        get_self_lid=lambda: (
+            lambda creds: creds.get("me_lid") if isinstance(creds, dict) else None
+        )(get_current_credentials()),
+        emit_privacy=lambda event: runtime.emit_event("privacy", event),
+        is_username_privacy_list_identifier_enabled=lambda: bool(
+            ab_props_coordinator.get_config_value(
+                "username_contact_privacy_setting_allow_uncontact_set_enable"
+            )
+        ),
     )
+
+    async def _unported_cover_upload(photo: bytes, context: object) -> dict[str, Any]:
+        raise NotImplementedError(
+            "business cover-photo upload needs the media transfer layer (L11)"
+        )
+
+    parse_business_profile_node = _load(
+        "zapy._client.events.business:parse_business_profile_node"
+    )
+    parse_verified_name_node = _load(
+        "zapy._client.events.business:parse_verified_name_node"
+    )
+
+    def _business_profile_to_mapping(
+        node: BinaryNode,
+    ) -> dict[str, Any] | None:
+        result = parse_business_profile_node(node)
+        return dataclasses.asdict(result) if result is not None else None
+
+    def _verified_name_to_mapping(
+        node: BinaryNode,
+    ) -> dict[str, Any] | None:
+        result = parse_verified_name_node(node)
+        return dataclasses.asdict(result) if result is not None else None
+
     business_coordinator = create_business_coordinator(
-        {
-            "query_with_context": runtime.query_with_context,
-            "media_transfer": media_transfer,
-            "get_media_conn": lambda: get_client_media_conn(
-                media_message_build_options
-            ),
-            "logger": logger,
-            "generate_sid": generate_usync_sid,
-        }
+        query_with_context=runtime.query_with_context,
+        get_media_conn=lambda: get_client_media_conn(media_message_build_options),
+        logger=logger,
+        generate_sid=generate_usync_sid,
+        parse_business_profile=lambda node: _business_profile_to_mapping(
+            parse_business_profile_node(node)
+        ),
+        parse_verified_name_node=lambda node: _verified_name_to_mapping(
+            parse_verified_name_node(node)
+        ),
+        upload_cover_photo_bytes=_unported_cover_upload,
     )
     email_coordinator = create_email_coordinator(
-        {"query_with_context": runtime.query_with_context}
+        **{"query_with_context": runtime.query_with_context}
     )
     retry_tracker = create_outbound_retry_tracker(
-        {"retry_store": session_store.retry, "logger": logger}
+        **{"retry_store": session_store.retry, "logger": logger}
     )
     session_resolver = create_signal_session_resolver(
-        {
+        **{
             "signal_protocol": signal_protocol,
             "session_store": session_store.session,
             "identity_store": session_store.identity,
@@ -760,14 +992,14 @@ def build_wa_client_dependencies(
         }
     )
     fanout_resolver = create_device_fanout_resolver(
-        {
+        **{
             "signal_device_sync": signal_device_sync,
             "get_current_credentials": get_current_credentials,
             "logger": logger,
         }
     )
     group_metadata_cache = create_group_metadata_cache(
-        {
+        **{
             "group_metadata_store": session_store.group_metadata,
             "query_group_metadata": lambda group_jid: (
                 group_coordinator.query_group_metadata(group_jid)
@@ -816,7 +1048,9 @@ def build_wa_client_dependencies(
     )
     ab_props_coordinator = WaAbPropsCoordinator(
         logger=logger,
-        runtime={"query_with_context": runtime.query_with_context},
+        query_with_context=runtime.query_with_context,
+        props_table=WA_ABPROPS,
+        resolve_name_by_code=lambda code: WA_ABPROPS_BY_CODE.get(code),
     )
 
     def _publish_protocol_message_to_device(
@@ -843,7 +1077,7 @@ def build_wa_client_dependencies(
         )
 
     app_state_sync_key_protocol = create_app_state_sync_key_protocol(
-        {
+        **{
             "publish_protocol_message_to_device": (_publish_protocol_message_to_device),
             "fanout_resolver": fanout_resolver,
             "get_current_credentials": get_current_credentials,
@@ -851,47 +1085,50 @@ def build_wa_client_dependencies(
         }
     )
     message_dispatch = WaMessageDispatchCoordinator(
-        logger=logger,
-        emit_message_send=lambda event: runtime.emit_event("message_send", event),
-        message_client=message_client,
-        retry_tracker=retry_tracker,
-        session_resolver=session_resolver,
-        fanout_resolver=fanout_resolver,
-        group_metadata_cache=group_metadata_cache,
-        app_state_sync_key_protocol=app_state_sync_key_protocol,
-        build_message_content=lambda content, ctx: build_media_message_content(
-            media_message_build_options, content, ctx
-        ),
-        sender_key_manager=sender_key_manager,
-        signal_protocol=signal_protocol,
-        signal_store=session_store.signal,
-        session_store=session_store.session,
-        identity_store=session_store.identity,
-        device_list_store=session_store.device_list,
-        thread_store=session_store.threads,
-        chat_metadata_store=session_store.chat_metadata,
-        signal_device_sync=signal_device_sync,
-        message_secret_store=session_store.message_secret,
-        persist_all_message_secrets=bool(
-            options.addons is not None and options.addons.persist_all_secrets is True
-        ),
-        get_current_credentials=get_current_credentials,
-        resolve_privacy_token_node=lambda recipient_jid: (
-            trusted_contact_token.resolve_token_for_message(recipient_jid)
-        ),
-        on_direct_message_sent=lambda recipient_jid: (
-            trusted_contact_token.maybe_issue_sender_token(recipient_jid)
-        ),
-        send_newsletter_message=_send_newsletter_message,
-        get_icdc_hash_length=lambda: ab_props_coordinator.get_config_value(
-            "md_icdc_hash_length"
-        ),
-        mobile_message_id_format=is_mobile_primary,
-        server_clock=server_clock,
+        WaMessageDispatchOptions(
+            logger=logger,
+            emit_message_send=lambda event: runtime.emit_event("message_send", event),
+            message_client=message_client,
+            retry_tracker=retry_tracker,
+            session_resolver=session_resolver,
+            fanout_resolver=fanout_resolver,
+            group_metadata_cache=group_metadata_cache,
+            app_state_sync_key_protocol=app_state_sync_key_protocol,
+            build_message_content=lambda content, ctx: build_media_message_content(
+                media_message_build_options, content, ctx
+            ),
+            sender_key_manager=sender_key_manager,
+            signal_protocol=signal_protocol,
+            signal_store=session_store.signal,
+            session_store=session_store.session,
+            identity_store=session_store.identity,
+            device_list_store=session_store.device_list,
+            thread_store=session_store.threads,
+            chat_metadata_store=session_store.chat_metadata,
+            signal_device_sync=signal_device_sync,
+            message_secret_store=session_store.message_secret,
+            persist_all_message_secrets=bool(
+                options.addons is not None
+                and options.addons.persist_all_secrets is True
+            ),
+            get_current_credentials=get_current_credentials,
+            resolve_privacy_token_node=lambda recipient_jid: (
+                trusted_contact_token.resolve_token_for_message(recipient_jid)
+            ),
+            on_direct_message_sent=lambda recipient_jid: (
+                trusted_contact_token.maybe_issue_sender_token(recipient_jid)
+            ),
+            send_newsletter_message=_send_newsletter_message,
+            get_icdc_hash_length=lambda: ab_props_coordinator.get_config_value(
+                "md_icdc_hash_length"
+            ),
+            mobile_message_id_format=is_mobile_primary,
+            server_clock=server_clock,
+        )
     )
 
     presence_coordinator = create_presence_coordinator(
-        {
+        **{
             "send_node": lambda node: node_orchestrator.send_node(node, False),
             "get_current_credentials": get_current_credentials,
             "resolve_privacy_token_node": lambda jid: (
@@ -900,67 +1137,73 @@ def build_wa_client_dependencies(
         }
     )
     peer_data_operation = create_peer_data_operation_requester(
-        {
-            "logger": logger,
-            "publish_protocol_message_to_device": (_publish_protocol_message_to_device),
-            "get_current_credentials": get_current_credentials,
-            "generate_outgoing_message_id": lambda: (
+        PeerDataOperationRequesterOptions(
+            logger=logger,
+            publish_protocol_message_to_device=(_publish_protocol_message_to_device),
+            get_current_credentials=get_current_credentials,
+            generate_outgoing_message_id=lambda: (
                 message_dispatch.generate_outgoing_message_id()
             ),
-            "subscribe_to_protocol_message": runtime.subscribe_protocol_message,
-        }
+            subscribe_to_protocol_message=runtime.subscribe_protocol_message,
+        )
     )
     media_retry_requester = create_media_retry_requester(
-        {
-            "logger": logger,
-            "send_node": lambda node: node_orchestrator.send_node(node, False),
-            "get_current_credentials": get_current_credentials,
-        }
+        MediaRetryRequesterOptions(
+            logger=logger,
+            send_node=lambda node: node_orchestrator.send_node(node, False),
+            get_current_credentials=get_current_credentials,
+        )
     )
     message_coordinator = WaMessageCoordinator(
-        message_dispatch=message_dispatch,
-        media_transfer=media_transfer,
-        media_retry=media_retry_requester,
-        media_upload_options=media_message_build_options,
-        logger=logger,
-        message_store=session_store.messages,
-        message_secret_store=session_store.message_secret,
-        trusted_contact_token=trusted_contact_token,
-        emit_addon=lambda event: runtime.emit_event("message_addon", event),
-        mex_socket={"query": runtime.query},
-        peer_data_operation=peer_data_operation,
-        is_group_history_send_enabled=lambda: ab_props_coordinator.get_config_value(
-            "group_history_send"
-        ),
-        get_ab_prop_number=lambda name: ab_props_coordinator.get_config_value(name),
+        WaMessageCoordinatorDeps(
+            message_dispatch=message_dispatch,
+            media_transfer=media_transfer,
+            media_retry=media_retry_requester,
+            media_upload_options=media_message_build_options,
+            logger=logger,
+            message_store=session_store.messages,
+            message_secret_store=session_store.message_secret,
+            trusted_contact_token=trusted_contact_token,
+            emit_addon=lambda event: runtime.emit_event("message_addon", event),
+            mex_socket=_PendingMexSocket("message coordinator mex: not ported yet"),
+            peer_data_operation=peer_data_operation,
+            is_group_history_send_enabled=lambda: ab_props_coordinator.get_config_value(
+                "group_history_send"
+            ),
+            get_ab_prop_number=lambda name: ab_props_coordinator.get_config_value(name),
+        )
     )
     retry_coordinator = WaRetryCoordinator(
-        logger=logger,
-        retry_store=session_store.retry,
-        signal_store=session_store.signal,
-        pre_key_store=session_store.pre_key,
-        session_store=session_store.session,
-        sender_key_store=session_store.sender_key,
-        signal_protocol=signal_protocol,
-        session_resolver=session_resolver,
-        signal_device_sync=signal_device_sync,
-        signal_missing_pre_keys_sync=signal_missing_pre_keys_sync,
-        message_client=message_client,
-        send_node=runtime.send_node,
-        get_current_credentials=get_current_credentials,
-        resolve_user_icdc=lambda user_jid: message_dispatch.resolve_user_icdc(user_jid),
-        resolve_privacy_token_node=lambda recipient_jid: (
-            trusted_contact_token.resolve_token_for_message(recipient_jid)
-        ),
-        peer_data_operation=peer_data_operation,
-        emit_incoming_message=lambda event: runtime.handle_incoming_message_event(
-            event
-        ),
-        is_mobile_primary=is_mobile_primary,
-        get_ab_prop_number=lambda name: ab_props_coordinator.get_config_value(name),
+        WaRetryCoordinatorOptions(
+            logger=logger,
+            retry_store=session_store.retry,
+            signal_store=session_store.signal,
+            pre_key_store=session_store.pre_key,
+            session_store=session_store.session,
+            sender_key_store=session_store.sender_key,
+            signal_protocol=signal_protocol,
+            session_resolver=session_resolver,
+            signal_device_sync=signal_device_sync,
+            signal_missing_pre_keys_sync=signal_missing_pre_keys_sync,
+            message_client=message_client,
+            send_node=runtime.send_node,
+            get_current_credentials=get_current_credentials,
+            resolve_user_icdc=lambda user_jid: message_dispatch.resolve_user_icdc(
+                user_jid
+            ),
+            resolve_privacy_token_node=lambda recipient_jid: (
+                trusted_contact_token.resolve_token_for_message(recipient_jid)
+            ),
+            peer_data_operation=peer_data_operation,
+            emit_incoming_message=lambda event: runtime.handle_incoming_message_event(
+                event
+            ),
+            is_mobile_primary=is_mobile_primary,
+            get_ab_prop_number=lambda name: ab_props_coordinator.get_config_value(name),
+        )
     )
     bot_coordinator = create_bot_coordinator(
-        {
+        **{
             "logger": logger,
             "query_with_context": runtime.query_with_context,
             "build_message_content": lambda content: build_media_message_content(
@@ -1016,7 +1259,9 @@ def build_wa_client_dependencies(
         )
         if current == name:
             return
-        await auth_client.persist_success_attributes({"me_display_name": name})
+        await auth_client.persist_success_attributes(
+            WaSuccessPersistAttributes(me_display_name=name)
+        )
         if connection_manager is not None and connection_manager.is_connected():
             await presence_coordinator.send()
 
@@ -1042,23 +1287,23 @@ def build_wa_client_dependencies(
         push_name_sink=lambda name: _apply_own_push_name(name),
     )
     profile_coordinator = create_profile_coordinator(
-        {
-            "query_with_context": runtime.query_with_context,
-            "generate_sid": generate_usync_sid,
-            "mex_socket": {"query": runtime.query},
-            "query_lids_by_phone_jids": lambda phone_jids: (
+        WaProfileCoordinatorOptions(
+            query_with_context=runtime.query_with_context,
+            generate_sid=generate_usync_sid,
+            mex_socket=_PendingMexSocket("profile mex queries: not ported yet"),
+            query_lids_by_phone_jids=lambda phone_jids: (
                 signal_device_sync.query_lids_by_phone_jids(phone_jids)
             ),
-            "mutations": app_state_mutations,
-            "apply_own_push_name": _apply_own_push_name,
-            "resolve_privacy_token_node": lambda jid: (
+            mutations=app_state_mutations,
+            apply_own_push_name=_apply_own_push_name,
+            resolve_privacy_token_node=lambda jid: (
                 trusted_contact_token.resolve_receiver_token_node(jid)
             ),
-            "logger": logger,
-        }
+            logger=logger,
+        )
     )
     status_coordinator = create_status_coordinator(
-        {
+        **{
             "app_state_mutations": app_state_mutations,
             "build_message_content": lambda content: build_media_message_content(
                 media_message_build_options, content
@@ -1069,7 +1314,7 @@ def build_wa_client_dependencies(
         }
     )
     broadcast_list_coordinator = create_broadcast_list_coordinator(
-        {
+        **{
             "app_state_mutations": app_state_mutations,
             "build_message_content": lambda content: build_media_message_content(
                 media_message_build_options, content
@@ -1083,6 +1328,9 @@ def build_wa_client_dependencies(
     connection_manager = WaConnectionManager(
         logger=logger,
         options=options,
+        create_comms=lambda comms_config, comms_logger: WaComms(
+            comms_config, comms_logger
+        ),
         auth_client=auth_client,
         keep_alive=keep_alive,
         node_orchestrator=node_orchestrator,
@@ -1161,7 +1409,7 @@ def build_wa_client_dependencies(
             await connection_manager.clear_stored_credentials()
 
     stream_control = create_stream_control_handler(
-        {
+        **{
             "logger": logger,
             "get_comms": lambda: (
                 connection_manager.get_comms()
@@ -1191,60 +1439,62 @@ def build_wa_client_dependencies(
 
     async def _handle_client_dirty_bits(dirty_bits: Any) -> None:
         await handle_dirty_bits(
-            {
-                "logger": logger,
-                "query_with_context": runtime.query_with_context,
-                "get_current_credentials": get_current_credentials,
-                "sync_app_state": runtime.sync_app_state,
-                "generate_usync_sid": generate_usync_sid,
-                "sync_account_privacy": lambda: (
+            _DirtySyncRuntime(
+                logger=logger,
+                query_with_context=runtime.query_with_context,
+                get_current_credentials=get_current_credentials,
+                sync_app_state=runtime.sync_app_state,
+                generate_usync_sid=generate_usync_sid,
+                sync_account_privacy=lambda: (
                     privacy_coordinator.refresh_from_account_sync()
                 ),
-                "emit_blocklist": lambda blocklist: runtime.emit_event(
+                emit_blocklist=lambda blocklist: runtime.emit_event(
                     "blocklist", blocklist
                 ),
-                "newsletter_list_subscribed": lambda: (
+                newsletter_list_subscribed=lambda: (
                     newsletter_coordinator.list_subscribed()
                 ),
-            },
+            ),
             dirty_bits,
         )
 
-    incoming_message_ack_options: dict[str, Any] = {
-        "logger": logger,
-        "send_node": runtime.send_node,
-        "get_me_jid": lambda: (
-            lambda creds: creds.get("me_jid") if isinstance(creds, dict) else None
-        )(get_current_credentials()),
-        "get_me_lid": lambda: (
-            lambda creds: creds.get("me_lid") if isinstance(creds, dict) else None
-        )(get_current_credentials()),
-        "signal_protocol": signal_protocol,
-        "sender_key_manager": sender_key_manager,
-        "on_decrypt_failure": lambda context, error: (
-            retry_coordinator.on_decrypt_failure(context, error)
-        ),
-        "request_placeholder_resend": lambda context: (
-            retry_coordinator.on_unavailable_message(context)
-        ),
-        "emit_incoming_message": lambda event: runtime.handle_incoming_message_event(
-            event
-        ),
-        "emit_newsletter_message_update": lambda event: runtime.emit_event(
-            "newsletter_message_update", event
-        ),
-        "emit_unavailable_message": lambda event: runtime.emit_event(
-            "message_unavailable", event
-        ),
-        "emit_unhandled_stanza": lambda event: runtime.emit_event(
-            "debug_unhandled_stanza", event
-        ),
-        "emit_decrypted_payload": lambda build: (
-            None
-            if not runtime.has_event_listener("debug_decrypted_payload")
-            else runtime.emit_event("debug_decrypted_payload", build())
-        ),
-    }
+    incoming_message_ack_options = WaIncomingMessageAckHandlerOptions(
+        **{
+            "logger": logger,
+            "send_node": runtime.send_node,
+            "get_me_jid": lambda: (
+                lambda creds: creds.get("me_jid") if isinstance(creds, dict) else None
+            )(get_current_credentials()),
+            "get_me_lid": lambda: (
+                lambda creds: creds.get("me_lid") if isinstance(creds, dict) else None
+            )(get_current_credentials()),
+            "signal_protocol": signal_protocol,
+            "sender_key_manager": sender_key_manager,
+            "on_decrypt_failure": lambda context, error: (
+                retry_coordinator.on_decrypt_failure(context, error)
+            ),
+            "request_placeholder_resend": lambda context: (
+                retry_coordinator.on_unavailable_message(context)
+            ),
+            "emit_incoming_message": lambda event: (
+                runtime.handle_incoming_message_event(event)
+            ),
+            "emit_newsletter_message_update": lambda event: runtime.emit_event(
+                "newsletter_message_update", event
+            ),
+            "emit_unavailable_message": lambda event: runtime.emit_event(
+                "message_unavailable", event
+            ),
+            "emit_unhandled_stanza": lambda event: runtime.emit_event(
+                "debug_unhandled_stanza", event
+            ),
+            "emit_decrypted_payload": lambda build: (
+                None
+                if not runtime.has_event_listener("debug_decrypted_payload")
+                else runtime.emit_event("debug_decrypted_payload", build())
+            ),
+        }
+    )
     offline_resume = WaOfflineResumeCoordinator(
         logger=logger,
         runtime={
@@ -1255,114 +1505,132 @@ def build_wa_client_dependencies(
         },
     )
     incoming_node = WaIncomingNodeCoordinator(
-        logger=logger,
-        offline_resume=offline_resume,
-        runtime={
-            "handle_stream_control_result": stream_control.handle_stream_control_result,
-            "persist_success_attributes": lambda attributes: (
-                auth_client.persist_success_attributes(
-                    attributes, {"counts_as_login": True}
-                )
+        WaIncomingNodeCoordinatorOptions(
+            logger=logger,
+            offline_resume=offline_resume,
+            runtime=SimpleNamespace(
+                **{
+                    "handle_stream_control_result": (
+                        stream_control.handle_stream_control_result
+                    ),
+                    "persist_success_attributes": lambda attributes: (
+                        auth_client.persist_success_attributes(
+                            attributes, counts_as_login=True
+                        )
+                    ),
+                    "emit_success_node": lambda node: runtime.emit_event(
+                        "debug_connection_success", {"node": node}
+                    ),
+                    "update_clock_skew_from_success": lambda server_unix_seconds: (
+                        connection_manager.update_clock_skew_from_success(
+                            server_unix_seconds
+                        )
+                    ),
+                    "should_warmup_media_conn": lambda: bool(
+                        (
+                            lambda creds: (
+                                creds.get("me_jid")
+                                if isinstance(creds, dict)
+                                else getattr(creds, "me_jid", None)
+                            )
+                        )(get_current_credentials())
+                        and connection_manager.is_connected()
+                    ),
+                    "warmup_media_conn": lambda: get_client_media_conn(
+                        media_message_build_options, True
+                    ),
+                    "persist_routing_info": lambda routing_info: (
+                        auth_client.persist_routing_info(routing_info)
+                    ),
+                    "try_resolve_pending_node": lambda node: (
+                        node_orchestrator.try_resolve_pending(node)
+                    ),
+                    "handle_generic_incoming_node": lambda node: (
+                        node_orchestrator.handle_incoming_node(node)
+                    ),
+                    "handle_incoming_iq_set_node": lambda node: (
+                        auth_client.handle_incoming_iq_set(node)
+                    ),
+                    "handle_link_code_notification_node": lambda node: (
+                        auth_client.handle_link_code_notification(node)
+                    ),
+                    "handle_companion_reg_refresh_notification_node": lambda node: (
+                        auth_client.handle_companion_reg_refresh_notification(node)
+                    ),
+                    "handle_incoming_message_node": lambda node: (
+                        handle_incoming_message_ack(node, incoming_message_ack_options)
+                    ),
+                    "send_node": runtime.send_node,
+                    "handle_incoming_retry_receipt": lambda node: (
+                        retry_coordinator.handle_incoming_retry_receipt(node)
+                    ),
+                    "handle_media_retry_notification": lambda node: (
+                        media_retry_requester.handle_notification(node)
+                    ),
+                    "track_outbound_receipt": lambda node: (
+                        retry_coordinator.track_outbound_receipt(node)
+                    ),
+                    "emit_incoming_receipt": lambda event: runtime.emit_event(
+                        "receipt", event
+                    ),
+                    "emit_incoming_presence": lambda event: runtime.emit_event(
+                        "presence", event
+                    ),
+                    "emit_incoming_chatstate": lambda event: runtime.emit_event(
+                        "chatstate", event
+                    ),
+                    "emit_incoming_call": lambda event: runtime.emit_event(
+                        "call", event
+                    ),
+                    "get_current_credentials": get_current_credentials,
+                    "emit_incoming_failure": lambda event: runtime.emit_event(
+                        "stream_failure", event
+                    ),
+                    "emit_incoming_error_stanza": lambda event: runtime.emit_event(
+                        "stanza_error", event
+                    ),
+                    "emit_incoming_notification": lambda event: runtime.emit_event(
+                        "debug_notification", event
+                    ),
+                    "emit_offline_thread_metadata": lambda event: runtime.emit_event(
+                        "offline_thread_metadata", event
+                    ),
+                    "emit_mex_notification": lambda event: runtime.emit_event(
+                        "mex_notification", event
+                    ),
+                    "emit_registration_code": lambda event: runtime.emit_event(
+                        "mobile_registration_code", event
+                    ),
+                    "emit_account_takeover_notice": lambda event: runtime.emit_event(
+                        "mobile_account_takeover_notice", event
+                    ),
+                    "emit_group_event": lambda event: runtime.emit_event(
+                        "group", event
+                    ),
+                    "emit_business_event": lambda event: runtime.emit_event(
+                        "business", event
+                    ),
+                    "emit_picture_event": lambda event: runtime.emit_event(
+                        "picture", event
+                    ),
+                    "emit_unhandled_incoming_node": lambda event: runtime.emit_event(
+                        "debug_unhandled_stanza", event
+                    ),
+                    "sync_app_state": runtime.sync_app_state,
+                    "stop_comms": lambda: (
+                        connection_manager.get_comms().stop_comms()
+                        if connection_manager is not None
+                        else None
+                    ),
+                    "disconnect": _disconnect_with_client_side_effects,
+                    "clear_stored_credentials": (
+                        _clear_stored_credentials_with_client_side_effects
+                    ),
+                    "parse_dirty_bits": lambda nodes: parse_dirty_bits(nodes, logger),
+                    "handle_dirty_bits": _handle_client_dirty_bits,
+                }
             ),
-            "emit_success_node": lambda node: runtime.emit_event(
-                "debug_connection_success", {"node": node}
-            ),
-            "update_clock_skew_from_success": lambda server_unix_seconds: (
-                connection_manager.update_clock_skew_from_success(server_unix_seconds)
-            ),
-            "should_warmup_media_conn": lambda: bool(
-                (
-                    lambda creds: (
-                        creds.get("me_jid")
-                        if isinstance(creds, dict)
-                        else getattr(creds, "me_jid", None)
-                    )
-                )(get_current_credentials())
-                and connection_manager.is_connected()
-            ),
-            "warmup_media_conn": lambda: get_client_media_conn(
-                media_message_build_options, True
-            ),
-            "persist_routing_info": lambda routing_info: (
-                auth_client.persist_routing_info(routing_info)
-            ),
-            "try_resolve_pending_node": lambda node: (
-                node_orchestrator.try_resolve_pending(node)
-            ),
-            "handle_generic_incoming_node": lambda node: (
-                node_orchestrator.handle_incoming_node(node)
-            ),
-            "handle_incoming_iq_set_node": lambda node: (
-                auth_client.handle_incoming_iq_set(node)
-            ),
-            "handle_link_code_notification_node": lambda node: (
-                auth_client.handle_link_code_notification(node)
-            ),
-            "handle_companion_reg_refresh_notification_node": lambda node: (
-                auth_client.handle_companion_reg_refresh_notification(node)
-            ),
-            "handle_incoming_message_node": lambda node: handle_incoming_message_ack(
-                node, incoming_message_ack_options
-            ),
-            "send_node": runtime.send_node,
-            "handle_incoming_retry_receipt": lambda node: (
-                retry_coordinator.handle_incoming_retry_receipt(node)
-            ),
-            "handle_media_retry_notification": lambda node: (
-                media_retry_requester.handle_notification(node)
-            ),
-            "track_outbound_receipt": lambda node: (
-                retry_coordinator.track_outbound_receipt(node)
-            ),
-            "emit_incoming_receipt": lambda event: runtime.emit_event("receipt", event),
-            "emit_incoming_presence": lambda event: runtime.emit_event(
-                "presence", event
-            ),
-            "emit_incoming_chatstate": lambda event: runtime.emit_event(
-                "chatstate", event
-            ),
-            "emit_incoming_call": lambda event: runtime.emit_event("call", event),
-            "get_current_credentials": get_current_credentials,
-            "emit_incoming_failure": lambda event: runtime.emit_event(
-                "stream_failure", event
-            ),
-            "emit_incoming_error_stanza": lambda event: runtime.emit_event(
-                "stanza_error", event
-            ),
-            "emit_incoming_notification": lambda event: runtime.emit_event(
-                "debug_notification", event
-            ),
-            "emit_offline_thread_metadata": lambda event: runtime.emit_event(
-                "offline_thread_metadata", event
-            ),
-            "emit_mex_notification": lambda event: runtime.emit_event(
-                "mex_notification", event
-            ),
-            "emit_registration_code": lambda event: runtime.emit_event(
-                "mobile_registration_code", event
-            ),
-            "emit_account_takeover_notice": lambda event: runtime.emit_event(
-                "mobile_account_takeover_notice", event
-            ),
-            "emit_group_event": lambda event: runtime.emit_event("group", event),
-            "emit_business_event": lambda event: runtime.emit_event("business", event),
-            "emit_picture_event": lambda event: runtime.emit_event("picture", event),
-            "emit_unhandled_incoming_node": lambda event: runtime.emit_event(
-                "debug_unhandled_stanza", event
-            ),
-            "sync_app_state": runtime.sync_app_state,
-            "stop_comms": lambda: (
-                connection_manager.get_comms().stop_comms()
-                if connection_manager is not None
-                else None
-            ),
-            "disconnect": _disconnect_with_client_side_effects,
-            "clear_stored_credentials": (
-                _clear_stored_credentials_with_client_side_effects
-            ),
-            "parse_dirty_bits": lambda nodes: parse_dirty_bits(nodes, logger),
-            "handle_dirty_bits": _handle_client_dirty_bits,
-        },
+        )
     )
 
     async def _handle_newsletter_notification(node: BinaryNode) -> bool:
@@ -1392,26 +1660,26 @@ def build_wa_client_dependencies(
                 node,
                 {
                     "logger": logger,
-                    "emit_incoming_message": incoming_message_ack_options[
-                        "emit_incoming_message"
-                    ],
-                    "emit_newsletter_message_update": incoming_message_ack_options[
-                        "emit_newsletter_message_update"
-                    ],
-                    "emit_unhandled_stanza": incoming_message_ack_options[
-                        "emit_unhandled_stanza"
-                    ],
+                    "emit_incoming_message": (
+                        incoming_message_ack_options.emit_incoming_message
+                    ),
+                    "emit_newsletter_message_update": (
+                        incoming_message_ack_options.emit_newsletter_message_update
+                    ),
+                    "emit_unhandled_stanza": (
+                        incoming_message_ack_options.emit_unhandled_stanza
+                    ),
                 },
             )
         return False
 
     incoming_node.register_incoming_handler(
-        {
-            "tag": "notification",
-            "subtype": "newsletter",
-            "prepend": True,
-            "handler": _handle_newsletter_notification,
-        }
+        WaIncomingNodeHandlerRegistration(
+            tag="notification",
+            subtype="newsletter",
+            prepend=True,
+            handler=_handle_newsletter_notification,
+        )
     )
 
     def _attr(obj: Any, name: str, default: Any = None) -> Any:
@@ -1619,46 +1887,46 @@ def build_wa_client_dependencies(
         return True
 
     incoming_node.register_incoming_handler(
-        {
-            "tag": "notification",
-            "subtype": "encrypt",
-            "prepend": True,
-            "handler": _handle_encrypt_notification,
-        }
+        WaIncomingNodeHandlerRegistration(
+            tag="notification",
+            subtype="encrypt",
+            prepend=True,
+            handler=_handle_encrypt_notification,
+        )
     )
     incoming_node.register_incoming_handler(
-        {
-            "tag": "notification",
-            "subtype": "account_sync",
-            "prepend": True,
+        WaIncomingNodeHandlerRegistration(
+            tag="notification",
+            subtype="account_sync",
+            prepend=True,
             # The stanza carries the changed category inline, but it is a
             # trigger only: the whole set is refetched instead. Observer only.
-            "handler": _handle_account_sync_notification,
-        }
+            handler=_handle_account_sync_notification,
+        )
     )
     incoming_node.register_incoming_handler(
-        {
-            "tag": "notification",
-            "subtype": "devices",
-            "prepend": True,
-            "handler": _handle_devices_notification,
-        }
+        WaIncomingNodeHandlerRegistration(
+            tag="notification",
+            subtype="devices",
+            prepend=True,
+            handler=_handle_devices_notification,
+        )
     )
     incoming_node.register_incoming_handler(
-        {
-            "tag": "notification",
-            "subtype": "privacy_token",
-            "prepend": True,
-            "handler": _handle_privacy_token_notification,
-        }
+        WaIncomingNodeHandlerRegistration(
+            tag="notification",
+            subtype="privacy_token",
+            prepend=True,
+            handler=_handle_privacy_token_notification,
+        )
     )
     incoming_node.register_incoming_handler(
-        {
-            "tag": "notification",
-            "subtype": "server",
-            "prepend": True,
-            "handler": _handle_server_notification,
-        }
+        WaIncomingNodeHandlerRegistration(
+            tag="notification",
+            subtype="server",
+            prepend=True,
+            handler=_handle_server_notification,
+        )
     )
 
     passive_tasks = WaPassiveTasksCoordinator(
@@ -1667,20 +1935,20 @@ def build_wa_client_dependencies(
         pre_key_store=session_store.pre_key,
         signal_digest_sync=signal_digest_sync,
         signal_rotate_key=signal_rotate_key,
-        runtime={
-            "query_with_context": runtime.query_with_context,
-            "auth_client": auth_client,
-            "node_orchestrator": node_orchestrator,
-            "receipt_queue": receipt_queue,
-            "get_current_credentials": get_current_credentials,
-            "ab_props_coordinator": ab_props_coordinator,
-            "mark_online_on_connect": bool(options.mark_online_on_connect),
-        },
+        runtime=_PassiveTasksRuntime(
+            query_with_context=runtime.query_with_context,
+            auth_client=auth_client,
+            node_orchestrator=node_orchestrator,
+            receipt_queue=receipt_queue,
+            get_current_credentials=get_current_credentials,
+            ab_props_coordinator=ab_props_coordinator,
+            mark_online_on_connect=bool(options.mark_online_on_connect),
+        ),
         mobile_primary=is_mobile_primary,
         app_state_sync=app_state_sync,
     )
     low_level_coordinator = create_low_level_coordinator(
-        {
+        **{
             "logger": logger,
             "node_orchestrator": node_orchestrator,
             "incoming_node": incoming_node,
@@ -1694,27 +1962,12 @@ def build_wa_client_dependencies(
         }
     )
 
-    WaMobileCoordinator = _load("zapy._client.coordinators.mobile:WaMobileCoordinator")
-    mobile_coordinator = WaMobileCoordinator(
-        logger=logger,
-        auth_client=auth_client,
-        message_dispatch=message_dispatch,
-        chat_coordinator=app_state_mutations,
-        device_sync=signal_device_sync,
-        app_state_store=session_store.app_state,
-        query_with_context=runtime.query_with_context,
-        emit_event=runtime.emit_event,
-        register_incoming_handler=lambda registration: (
-            incoming_node.register_incoming_handler(registration)
-        ),
-        is_mobile_primary=is_mobile_primary,
-        persistence=(options.companion_host or {}).get("persistence")
-        if isinstance(options.companion_host, dict)
-        else getattr(options.companion_host, "persistence", None),
-        include_pem=(options.companion_host or {}).get("include_pem")
-        if isinstance(options.companion_host, dict)
-        else getattr(options.companion_host, "include_pem", None),
-    )
+    if is_mobile_primary():
+        raise NotImplementedError(
+            "mobile transport (WaMobile*) is an explicit non-goal; "
+            "use the web companion path"
+        )
+    mobile_coordinator = None
 
     return WaClientDependencies(
         node_transport=node_transport,

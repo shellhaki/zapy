@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
-from zapy._auth.types import WaAuthCredentials
+if TYPE_CHECKING:
+    from zapy._auth.types import WaAuthCredentials
 
 
 class WaAuthStore(Protocol):

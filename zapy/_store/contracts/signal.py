@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
-from zapy._signal.types import RegistrationInfo, SignedPreKeyRecord
+if TYPE_CHECKING:
+    from zapy._signal.types import RegistrationInfo, SignedPreKeyRecord
 
 
 class WaSignalStore(Protocol):

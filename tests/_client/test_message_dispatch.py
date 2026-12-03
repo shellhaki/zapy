@@ -269,12 +269,22 @@ async def test_require_current_me_jid_raises_without_registration() -> None:
         coordinator._require_current_me_jid("sendMessage")
 
 
-async def test_send_pipeline_methods_raise_not_implemented() -> None:
+async def test_send_pipeline_group_status_broadcast_raise_not_implemented() -> None:
+    from zapy._message.types import WaMessageBuildResult
+
     coordinator = _make_coordinator([ALICE])
-    with pytest.raises(NotImplementedError, match="not ported yet"):
-        await coordinator.send_message(ALICE, "hi")
-    with pytest.raises(NotImplementedError, match="not ported yet"):
-        await coordinator.publish_message_node(BinaryNode(tag="message", attrs={}))
+    object.__setattr__(
+        coordinator,
+        "_deps",
+        replace(
+            coordinator._deps,
+            build_message_content=AsyncMock(
+                return_value=WaMessageBuildResult(message={"conversation": "hi"})
+            ),
+        ),
+    )
+    with pytest.raises(NotImplementedError, match="sender-key flow"):
+        await coordinator.send_message(GROUP, "hi")
     with pytest.raises(NotImplementedError, match="not ported yet"):
         await coordinator.publish_status_message({"conversation": "hi"}, [ALICE])
     with pytest.raises(NotImplementedError, match="not ported yet"):
@@ -296,3 +306,256 @@ async def test_sync_signal_session_rejects_group_server() -> None:
     coordinator = _make_coordinator([ALICE])
     with pytest.raises(ValueError, match="only direct chats"):
         await coordinator.sync_signal_session(GROUP)
+
+
+def _make_send_coordinator() -> Any:
+    """Coordinator with the 1:1 send-path dependencies wired to fakes."""
+    from types import SimpleNamespace
+
+    from zapy._message.types import WaMessageBuildResult
+    from zapy._signal.session.protocol import EncryptResult
+
+    coordinator = _make_coordinator([ALICE])
+
+    async def _build(content: Any, ctx: Any) -> WaMessageBuildResult:
+        assert content == "hello"
+        assert getattr(ctx, "to", None) == ALICE
+        return WaMessageBuildResult(message={"conversation": "hello"})
+
+    async def _track(hint: Any, publish: Any) -> Any:
+        assert hint.to_jid == ALICE
+        return await publish()
+
+    async def _encrypt_batch(requests: Any, prefetched: Any) -> Any:
+        assert len(requests) == len(prefetched) == 2
+        return tuple(
+            EncryptResult(type="msg", ciphertext=b"enc", base_key=None)
+            for _ in requests
+        )
+
+    async def _noop_pair(user_jid: str) -> Any:
+        return SimpleNamespace(lid_jid=None, pn_jid=None)
+
+    async def _no_metadata(jid: str) -> Any:
+        return None
+
+    async def _no_thread(jid: str) -> Any:
+        return None
+
+    async def _no_upsert(snapshot: Any) -> None:
+        return None
+
+    chat_metadata_store = AsyncMock()
+    chat_metadata_store.get_chat_metadata = _no_metadata
+    chat_metadata_store.upsert_chat_metadata = _no_upsert
+    thread_store = AsyncMock()
+    thread_store.get_by_jid = _no_thread
+    deps = coordinator._deps
+    object.__setattr__(
+        coordinator,
+        "_deps",
+        replace(
+            deps,
+            build_message_content=_build,
+            fanout_resolver=_fanout_double(),
+            session_resolver=_session_double(),
+            signal_protocol=_signal_double(_encrypt_batch),
+            signal_device_sync=_device_sync_double(_noop_pair),
+            retry_tracker=_retry_double(_track),
+            message_client=_message_client_double(),
+            signal_store=_signal_store_double(),
+            message_secret_store=AsyncMock(),
+            chat_metadata_store=chat_metadata_store,
+            thread_store=thread_store,
+            resolve_privacy_token_node=AsyncMock(return_value=None),
+            on_direct_message_sent=_sent_double(),
+        ),
+    )
+    return coordinator
+
+
+def _fanout_double() -> Any:
+    from unittest.mock import MagicMock
+
+    fanout = MagicMock()
+    fanout.resolve_self_device_jid_for_recipient.return_value = ME
+    fanout.resolve_direct_fanout_device_jids = AsyncMock(return_value=[ALICE, ME])
+    return fanout
+
+
+def _session_double() -> Any:
+    from types import SimpleNamespace
+
+    async def _ensure_batch(jids: Any, expected: Any = None) -> Any:
+        assert expected is None
+        return tuple(
+            SimpleNamespace(
+                jid=jid,
+                address=SimpleNamespace(user="u", server="s.whatsapp.net", device=0),
+                session=SimpleNamespace(),
+            )
+            for jid in jids
+        )
+
+    double = AsyncMock()
+    double.ensure_sessions_batch = _ensure_batch
+    return double
+
+
+def _signal_double(encrypt_batch: Any) -> Any:
+    double = AsyncMock()
+    double.encrypt_messages_batch = encrypt_batch
+    return double
+
+
+def _device_sync_double(resolve_pair: Any) -> Any:
+    double = AsyncMock()
+    double.resolve_user_jid_pair = resolve_pair
+    return double
+
+
+def _retry_double(track: Any) -> Any:
+    from unittest.mock import MagicMock
+
+    async def _wrapped(hint: Any, publish: Any) -> Any:
+        return await track(hint, publish)
+
+    double = MagicMock()
+    double.track = MagicMock(side_effect=_wrapped)
+    return double
+
+
+def _message_client_double() -> Any:
+    from unittest.mock import MagicMock
+
+    from zapy._message.types import WaMessagePublishResult
+
+    client = MagicMock()
+    client.publish_node = MagicMock(
+        return_value=WaMessagePublishResult(id="MSGID1", attempts=1)
+    )
+    return client
+
+
+def _signal_store_double() -> Any:
+    double = AsyncMock()
+    double.get_registration_info = AsyncMock(return_value=None)
+    return double
+
+
+def _sent_double() -> Any:
+    from unittest.mock import MagicMock
+
+    return MagicMock()
+
+
+async def test_send_message_direct_text_with_quote() -> None:
+    coordinator = _make_send_coordinator()
+    quote = {
+        "key": {"remoteJid": ALICE, "fromMe": False, "id": "Q1"},
+        "message": {"conversation": "ping"},
+    }
+    result = await coordinator.send_message(
+        ALICE, "hello", {"id": "MSGID1", "quote": quote}
+    )
+    assert result.id == "MSGID1"
+    deps = coordinator._deps
+    deps.message_client.publish_node.assert_called_once()
+    node = deps.message_client.publish_node.call_args.args[0]
+    assert isinstance(node, BinaryNode)
+    assert node.tag == "message"
+    assert node.attrs.get("to") == ALICE
+    assert node.attrs.get("id") == "MSGID1"
+    assert node.attrs.get("type") == "text"
+    participants = next(
+        child
+        for child in (node.content or [])
+        if isinstance(child, BinaryNode) and child.tag == "participants"
+    )
+    assert len(participants.content or []) == 2
+    deps.retry_tracker.track.assert_called_once()
+    hint = deps.retry_tracker.track.call_args.args[0]
+    assert hint.replay_payload.mode == "plaintext"
+    assert hint.to_jid == ALICE
+    deps.on_direct_message_sent.assert_called_once_with(ALICE)
+    deps.message_secret_store.set.assert_not_called()
+
+
+async def test_send_message_direct_text_uses_generated_id() -> None:
+    coordinator = _make_send_coordinator()
+    deps = coordinator._deps
+    result = await coordinator.send_message(ALICE, "hello")
+    assert result.id == "MSGID1"
+    node = deps.message_client.publish_node.call_args.args[0]
+    assert node.attrs.get("id", "").startswith("3EB0")
+
+
+async def test_publish_message_node_tracks_opaque_replay() -> None:
+    from zapy._message.types import WaMessagePublishResult
+
+    coordinator = _make_coordinator([ALICE])
+
+    async def _track(hint: Any, publish: Any) -> Any:
+        assert hint.replay_payload.mode == "opaque_node"
+        assert len(hint.replay_payload.node) > 0
+        return await publish()
+
+    published = WaMessagePublishResult(id="N1", attempts=1)
+    client = _message_client_double()
+    client.publish_node = client.publish_node
+    client.publish_node.return_value = published
+    object.__setattr__(
+        coordinator,
+        "_deps",
+        replace(
+            coordinator._deps,
+            message_client=client,
+            retry_tracker=_retry_double(_track),
+        ),
+    )
+    node = BinaryNode(tag="message", attrs={"to": ALICE, "id": "N1", "type": "text"})
+    result = await coordinator.publish_message_node(node)
+    assert result is published
+    client.publish_node.assert_called_once()
+
+
+async def test_publish_signal_message_rejects_group() -> None:
+    coordinator = _make_coordinator([ALICE])
+    with pytest.raises(ValueError, match="only direct chats"):
+        await coordinator.publish_signal_message({"to": GROUP, "plaintext": b"hi"})
+
+
+async def test_publish_encrypted_message_tracks_encrypted_replay() -> None:
+    from zapy._message.types import (
+        WaEncryptedMessageInput,
+        WaMessagePublishResult,
+    )
+
+    coordinator = _make_coordinator([ALICE])
+
+    async def _track(hint: Any, publish: Any) -> Any:
+        assert hint.replay_payload.mode == "encrypted"
+        assert hint.replay_payload.enc_type == "pkmsg"
+        assert hint.to_jid == ALICE
+        assert hint.eligible_requester_device_jids == (ALICE,)
+        return await publish()
+
+    published = WaMessagePublishResult(id="E1", attempts=1)
+    from unittest.mock import MagicMock
+
+    client = MagicMock()
+    client.publish_encrypted = MagicMock(return_value=published)
+    object.__setattr__(
+        coordinator,
+        "_deps",
+        replace(
+            coordinator._deps,
+            message_client=client,
+            retry_tracker=_retry_double(_track),
+        ),
+    )
+    result = await coordinator.publish_encrypted_message(
+        WaEncryptedMessageInput(to=ALICE, enc_type="pkmsg", ciphertext=b"ct", id="E1")
+    )
+    assert result is published
+    client.publish_encrypted.assert_called_once()

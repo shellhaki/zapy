@@ -13,14 +13,15 @@ from __future__ import annotations
 import asyncio
 import inspect
 from collections.abc import Awaitable, Callable, Sequence
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
-from zapy._auth.types import WaAuthCredentials
-from zapy._signal.types import (
-    PreKeyRecord,
-    RegistrationInfo,
-    SignedPreKeyRecord,
-)
+if TYPE_CHECKING:
+    from zapy._auth.types import WaAuthCredentials
+    from zapy._signal.types import (
+        PreKeyRecord,
+        RegistrationInfo,
+        SignedPreKeyRecord,
+    )
 from zapy._store.contracts.appstate import (
     WaAppStateCollectionStateUpdate,
     WaAppStateCollectionStoreState,

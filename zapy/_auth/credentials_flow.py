@@ -212,10 +212,17 @@ async def build_comms_config(
         kwargs["timeout_interval_ms"] = socket_options.timeout_interval_ms
     if socket_options.max_reconnect_attempts is not None:
         kwargs["max_reconnect_attempts"] = socket_options.max_reconnect_attempts
-    dispatcher = to_proxy_dispatcher(socket_options.proxy_ws)
+    ws_proxy = getattr(socket_options, "proxy_ws", None)
+    if ws_proxy is None:
+        proxy_bag = getattr(socket_options, "proxy", None)
+        if isinstance(proxy_bag, dict):
+            ws_proxy = proxy_bag.get("ws", proxy_bag)
+        elif proxy_bag is not None:
+            ws_proxy = getattr(proxy_bag, "ws", proxy_bag)
+    dispatcher = to_proxy_dispatcher(ws_proxy)
     if dispatcher is not None:
         kwargs["dispatcher"] = dispatcher
-    agent = to_proxy_agent(socket_options.proxy_ws)
+    agent = to_proxy_agent(ws_proxy)
     if agent is not None:
         kwargs["agent"] = agent
     return WaCommsConfig(**kwargs)

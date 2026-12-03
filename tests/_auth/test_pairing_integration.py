@@ -224,10 +224,12 @@ async def test_qr_pairing_settles_credentials_and_observes_515(
         info = _read_server_info(ready_path, proc)
         comms_config = await client.build_comms_config(
             WaAuthSocketOptions(urls=[str(info["url"])]),
-            noise_trusted_root_ca=WaNoiseRootCa(
-                public_key=hex_to_bytes(str(info["rootCaPublicKeyHex"])),
-                serial=int(info["serial"]),
-            ),
+            {
+                "noiseTrustedRootCa": WaNoiseRootCa(
+                    public_key=hex_to_bytes(str(info["rootCaPublicKeyHex"])),
+                    serial=int(info["serial"]),
+                )
+            },
         )
         comms = WaComms(comms_config, create_noop_logger())
 

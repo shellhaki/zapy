@@ -8,7 +8,7 @@ receipt queue and logged instead of thrown.
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Protocol
+from typing import Any, Protocol
 
 from zapy._client.connection.receipt_queue import WaReceiptQueue
 from zapy._infra.log import Logger
@@ -41,7 +41,10 @@ class WaLowLevelCoordinator(Protocol):
 
     async def send_node(self, node: BinaryNode) -> None: ...
     async def query(
-        self, node: BinaryNode, timeout_ms: float | None = None
+        self,
+        node: BinaryNode,
+        timeout_ms: float | None = None,
+        options: dict[str, Any] | None = None,
     ) -> BinaryNode: ...
     def register_incoming_handler(self, registration: object) -> Callable[[], None]: ...
     def unregister_incoming_handler(self, registration: object) -> bool: ...
@@ -80,7 +83,10 @@ def create_low_level_coordinator(
                 raise normalized from error
 
         async def query(
-            self, node: BinaryNode, timeout_ms: float | None = None
+            self,
+            node: BinaryNode,
+            timeout_ms: float | None = None,
+            options: dict[str, Any] | None = None,
         ) -> BinaryNode:
             if not is_connected():
                 raise ValueError("client is not connected")
@@ -95,7 +101,8 @@ def create_low_level_coordinator(
                     "timeoutMs": effective_timeout,
                 },
             )
-            return await node_orchestrator.query(node, effective_timeout)
+            use_system_id = bool((options or {}).get("useSystemId", False))
+            return await node_orchestrator.query(node, effective_timeout, use_system_id)
 
         def register_incoming_handler(self, registration: object) -> Callable[[], None]:
             return incoming_node.register_incoming_handler(registration)

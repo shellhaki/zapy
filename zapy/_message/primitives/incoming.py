@@ -15,6 +15,8 @@ already match the canonical shapes.
 
 from __future__ import annotations
 
+import inspect
+
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, Protocol
@@ -273,6 +275,16 @@ class WaRetryDecryptFailureContext:
     participant: str | None = None
     recipient: str | None = None
     t: str | None = None
+
+    @property
+    def sender_jid(self) -> str:
+        """Sender JID alias (the coordinator reads ``sender_jid``)."""
+        return self.from_
+
+    @property
+    def stanza_from(self) -> str:
+        """Alias matching the coordinator-side context shape."""
+        return self.from_
 
 
 @dataclass(frozen=True, slots=True)
@@ -629,7 +641,7 @@ async def _send_retry_receipt_for_decrypt_failure(
         return False
 
 
-def _process_msmsg_enc_node(
+async def _process_msmsg_enc_node(
     node: BinaryNode,
     enc_node: BinaryNode,
     sender_jid: str | None,
@@ -648,7 +660,7 @@ def _process_msmsg_enc_node(
                 "msmsg payload missing encIv/encPayload",
                 {"id": node.attrs.get("id"), "from": node.attrs.get("from")},
             )
-            _emit_unhandled(node, options, "message.msmsg.missing_payload")
+            await _emit_unhandled(node, options, "message.msmsg.missing_payload")
             return False, "msmsg", None
         inner: MessageDict = {
             "secretEncryptedMessage": {
@@ -660,15 +672,17 @@ def _process_msmsg_enc_node(
             node, _split_sender(sender_jid), options
         )
         if options.emit_incoming_message is not None:
-            options.emit_incoming_message(
-                WaIncomingMessageEvent(
-                    raw_node=_build_incoming_event_raw_node(node),
-                    key=key,
-                    stanza_type=node.attrs.get("type"),
-                    offline="offline" in node.attrs,
-                    timestamp_seconds=parse_optional_int(node.attrs.get("t")),
-                    push_name=push_name,
-                    message=inner,
+            await _await_if_needed(
+                options.emit_incoming_message(
+                    WaIncomingMessageEvent(
+                        raw_node=_build_incoming_event_raw_node(node),
+                        key=key,
+                        stanza_type=node.attrs.get("type"),
+                        offline="offline" in node.attrs,
+                        timestamp_seconds=parse_optional_int(node.attrs.get("t")),
+                        push_name=push_name,
+                        message=inner,
+                    )
                 )
             )
         return True, "msmsg", None
@@ -681,27 +695,35 @@ def _process_msmsg_enc_node(
                 "message": str(to_error(error)),
             },
         )
-        _emit_unhandled(node, options, "message.msmsg.decode_failed")
+        await _emit_unhandled(node, options, "message.msmsg.decode_failed")
         return False, "msmsg", error
 
 
-def _emit_unhandled(
+async def _await_if_needed(value: Any) -> None:
+    """Await ``value`` when awaitable (sync-or-async callback bridge)."""
+    if inspect.isawaitable(value):
+        await value
+
+
+async def _emit_unhandled(
     node: BinaryNode, options: WaIncomingMessageAckHandlerOptions, reason: str
 ) -> None:
     if options.emit_unhandled_stanza is not None:
-        options.emit_unhandled_stanza(
-            WaIncomingUnhandledStanzaEvent(
-                raw_node=_build_incoming_event_raw_node(node),
-                stanza_id=node.attrs.get("id"),
-                chat_jid=node.attrs.get("from"),
-                stanza_type=node.attrs.get("type"),
-                offline="offline" in node.attrs,
-                reason=reason,
+        await _await_if_needed(
+            options.emit_unhandled_stanza(
+                WaIncomingUnhandledStanzaEvent(
+                    raw_node=_build_incoming_event_raw_node(node),
+                    stanza_id=node.attrs.get("id"),
+                    chat_jid=node.attrs.get("from"),
+                    stanza_type=node.attrs.get("type"),
+                    offline="offline" in node.attrs,
+                    reason=reason,
+                )
             )
         )
 
 
-def _emit_decrypted_payload(
+async def _emit_decrypted_payload(
     node: BinaryNode,
     options: WaIncomingMessageAckHandlerOptions,
     enc_index: int,
@@ -711,16 +733,18 @@ def _emit_decrypted_payload(
     if options.emit_decrypted_payload is None:
         return
     try:
-        options.emit_decrypted_payload(
-            lambda: WaIncomingDecryptedPayloadEvent(
-                raw_node=_build_incoming_event_raw_node(node),
-                stanza_id=node.attrs.get("id"),
-                chat_jid=node.attrs.get("from"),
-                stanza_type=node.attrs.get("type"),
-                offline="offline" in node.attrs,
-                enc_index=enc_index,
-                enc_type=enc_type,
-                plaintext=bytes(plaintext),
+        await _await_if_needed(
+            options.emit_decrypted_payload(
+                lambda: WaIncomingDecryptedPayloadEvent(
+                    raw_node=_build_incoming_event_raw_node(node),
+                    stanza_id=node.attrs.get("id"),
+                    chat_jid=node.attrs.get("from"),
+                    stanza_type=node.attrs.get("type"),
+                    offline="offline" in node.attrs,
+                    enc_index=enc_index,
+                    enc_type=enc_type,
+                    plaintext=bytes(plaintext),
+                )
             )
         )
     except Exception as error:
@@ -755,7 +779,9 @@ async def _decrypt_and_process_enc_node(
             sender_address,
         )
         unpadded = unpad_pkcs7(decrypted_payload)
-        _emit_decrypted_payload(node, options, enc_index, enc_type, bytes(unpadded))
+        await _emit_decrypted_payload(
+            node, options, enc_index, enc_type, bytes(unpadded)
+        )
         decoded_message = proto_message_to_dict(
             WAProto_pb2.Message.FromString(bytes(unpadded))
         )
@@ -805,16 +831,18 @@ async def _decrypt_and_process_enc_node(
             )
             expiration_seconds = pick_incoming_expiration_seconds(message)
             if options.emit_incoming_message is not None:
-                options.emit_incoming_message(
-                    WaIncomingMessageEvent(
-                        raw_node=_build_incoming_event_raw_node(node),
-                        key=key,
-                        stanza_type=node.attrs.get("type"),
-                        offline="offline" in node.attrs,
-                        timestamp_seconds=parse_optional_int(node.attrs.get("t")),
-                        expiration_seconds=expiration_seconds,
-                        push_name=push_name,
-                        message=message,
+                await _await_if_needed(
+                    options.emit_incoming_message(
+                        WaIncomingMessageEvent(
+                            raw_node=_build_incoming_event_raw_node(node),
+                            key=key,
+                            stanza_type=node.attrs.get("type"),
+                            offline="offline" in node.attrs,
+                            timestamp_seconds=parse_optional_int(node.attrs.get("t")),
+                            expiration_seconds=expiration_seconds,
+                            push_name=push_name,
+                            message=message,
+                        )
                     )
                 )
         return True, enc_type, None
@@ -823,7 +851,7 @@ async def _decrypt_and_process_enc_node(
             "failed to decrypt incoming message",
             {**log_context, "encType": enc_type, "message": str(to_error(error))},
         )
-        _emit_unhandled(node, options, f"message.decrypt_failed.{enc_type}")
+        await _emit_unhandled(node, options, f"message.decrypt_failed.{enc_type}")
         return False, enc_type, error
 
 
@@ -875,7 +903,7 @@ async def handle_incoming_message_ack(
                     or not node.attrs.get("from")
                     or options.sender_key_manager is None
                 ):
-                    _emit_unhandled(
+                    await _emit_unhandled(
                         node, options, "message.skmsg.missing_group_context"
                     )
                     continue
@@ -939,7 +967,7 @@ async def handle_incoming_message_ack(
                     decrypt_pairwise,
                 )
             elif child_type == "msmsg":
-                result = _process_msmsg_enc_node(node, child, sender_jid, options)
+                result = await _process_msmsg_enc_node(node, child, sender_jid, options)
             else:
                 continue
             if result[0]:
@@ -1024,16 +1052,18 @@ async def handle_incoming_message_ack(
             else False
         )
         if options.emit_unavailable_message is not None:
-            options.emit_unavailable_message(
-                WaIncomingUnavailableMessageEvent(
-                    raw_node=_build_incoming_event_raw_node(node),
-                    key=key,
-                    kind=kind,
-                    resend_requested=resend_requested,
-                    stanza_type=node.attrs.get("type"),
-                    offline="offline" in node.attrs,
-                    timestamp_seconds=parse_optional_int(node.attrs.get("t")),
-                    push_name=push_name,
+            await _await_if_needed(
+                options.emit_unavailable_message(
+                    WaIncomingUnavailableMessageEvent(
+                        raw_node=_build_incoming_event_raw_node(node),
+                        key=key,
+                        kind=kind,
+                        resend_requested=resend_requested,
+                        stanza_type=node.attrs.get("type"),
+                        offline="offline" in node.attrs,
+                        timestamp_seconds=parse_optional_int(node.attrs.get("t")),
+                        push_name=push_name,
+                    )
                 )
             )
         ack_node = build_message_ack_node(

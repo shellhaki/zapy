@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from zapy._signal.types import RegistrationInfo, SignedPreKeyRecord
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from zapy._signal.types import RegistrationInfo, SignedPreKeyRecord
 
 
 class WaSignalMemoryStore:

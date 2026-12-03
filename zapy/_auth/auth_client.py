@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Any, Protocol, TypeVar
 
@@ -46,7 +46,6 @@ from zapy._protocol.notification import WA_NOTIFICATION_TYPES
 from zapy._store.contracts import WaAuthStore, WaPreKeyStore, WaSignalStore
 from zapy._transport.comms import WaCommsConfig
 from zapy._transport.node.builders.global_ import build_ack_node
-from zapy._transport.noise.cert import WaNoiseRootCa
 from zapy._transport.noise.client_payload import resolve_device_props_platform_type
 from zapy._transport.types import BinaryNode
 from zapy._util.bytes import uint8_equal
@@ -214,11 +213,13 @@ class WaAuthClient:
     async def build_comms_config(
         self,
         socket_options: WaAuthSocketOptions,
-        *,
-        noise_trusted_root_ca: WaNoiseRootCa | None = None,
-        disable_noise_certificate_chain_verification: bool | None = None,
+        overrides: Mapping[str, Any] | None = None,
     ) -> WaCommsConfig:
-        """Build a comms config from current credentials + device options."""
+        """Build a comms config from current credentials + device options.
+
+        ``overrides`` uses the oracle's camelCase keys:
+        ``noiseTrustedRootCa`` and ``disableNoiseCertificateChainVerification``.
+        """
         self._logger.trace("auth client building comms config")
         override = self._version_override
         self._version_override = None
@@ -227,6 +228,8 @@ class WaAuthClient:
         if self._options.mobile_transport is not None or mobile_override is not None:
             raise NotImplementedError(_MOBILE_UNSUPPORTED)
         dangerous = self._options.dangerous
+        overrides = overrides or {}
+        disable_noise = overrides.get("disableNoiseCertificateChainVerification")
         return await build_comms_config(
             self._logger,
             self._require_credentials(),
@@ -236,10 +239,10 @@ class WaAuthClient:
             device_os_version=self._options.device_os_version,
             require_full_sync=self._options.require_full_sync,
             version=override if override is not None else self._options.version,
-            noise_trusted_root_ca=noise_trusted_root_ca,
+            noise_trusted_root_ca=overrides.get("noiseTrustedRootCa"),
             disable_noise_certificate_chain_verification=(
-                disable_noise_certificate_chain_verification
-                if disable_noise_certificate_chain_verification is not None
+                bool(disable_noise)
+                if disable_noise is not None
                 else bool(
                     dangerous is not None
                     and dangerous.disable_noise_certificate_chain_verification

@@ -16,9 +16,10 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import Awaitable, Callable, Mapping
-from typing import Any, Protocol
+from typing import Protocol
 
 from zapy._infra.log import Logger
+from zapy._transport.comms import WaCommsConfig
 from zapy._util.primitives import to_error
 
 # Verbatim ``src/protocol/defaults.ts`` (lands with the protocol layer).
@@ -67,7 +68,7 @@ class WaAuthClientLike(Protocol):
     def get_current_credentials(self) -> WaCredentialsLike | None: ...
     async def build_comms_config(
         self, options: object, overrides: Mapping[str, object]
-    ) -> Mapping[str, Any]: ...
+    ) -> WaCommsConfig: ...
     async def persist_server_static_key(self, key: bytes) -> None: ...
     async def clear_transient_state(self) -> None: ...
 
@@ -113,7 +114,7 @@ class WaConnectionManager:
         get_passive_tasks: Callable[[], WaPassiveTasksLike | None],
         clear_stored_credentials: Callable[[], Awaitable[None]],
         on_post_pair_reconnected: Callable[[], None],
-        create_comms: Callable[[Mapping[str, Any], Logger], WaCommsLike],
+        create_comms: Callable[[WaCommsConfig, Logger], WaCommsLike],
         pairing_restart_wait_ms: float = PAIRING_RESTART_WAIT_MS,
     ) -> None:
         self._logger = logger
@@ -428,9 +429,7 @@ class WaConnectionManager:
         self._media_conn_cache = None
         comms.start_comms(frame_handler)
         try:
-            await comms.wait_for_connection(
-                float(comms_config.get("connectTimeoutMs", 10_000))
-            )
+            await comms.wait_for_connection(float(comms_config.connect_timeout_ms))
             self._assert_lifecycle_current(generation, "start comms")
             if self._pending_comms is not comms:
                 raise self._create_lifecycle_superseded_error("start comms")

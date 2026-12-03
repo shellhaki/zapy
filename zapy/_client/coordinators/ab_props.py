@@ -4,14 +4,9 @@ Caches server-driven experiment flags: ``get_config_value`` serves the
 cached override or the shipped default, and ``sync`` refreshes the cache in
 the background with retries.
 
-The generated ``WA_ABPROPS`` table (``@abprops-spec``) and the
-``parseAbPropsIqResult`` event parser live in sibling layers that are not
-ported yet, so both arrive as injected dependencies: ``props_table`` maps a
-prop name to its ``(type, default_value)``, ``resolve_name_by_code`` maps a
-wire config code to a name, and ``parse_result`` parses the sync IQ result.
-
-TEMPORARY: ``parse_ab_props_iq_result`` is a verbatim port of
-``src/client/events/abprops.ts`` kept here until the events layer lands.
+The generated ``WA_ABPROPS`` table lives in :mod:`zapy._protocol.abprops_spec`
+and arrives as the ``props_table`` / ``resolve_name_by_code`` dependencies;
+``parse_result`` defaults to the bundled ``parse_ab_props_iq_result``.
 """
 
 from __future__ import annotations

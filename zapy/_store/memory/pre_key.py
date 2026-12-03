@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 
-from zapy._signal.types import PreKeyRecord
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from zapy._signal.types import PreKeyRecord
 from zapy._util.coercion import resolve_positive
 from zapy._util.collections import set_bounded_map_entry
 

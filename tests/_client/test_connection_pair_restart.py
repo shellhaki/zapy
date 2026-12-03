@@ -12,6 +12,8 @@ from typing import Any
 
 from zapy._client.connection.manager import FrameHandler, WaConnectionManager
 from zapy._infra.log import Logger, create_noop_logger
+from zapy._transport.comms import WaCommsConfig
+from zapy._transport.noise.types import WaNoiseConfig
 
 
 class FakeCredentials:
@@ -86,7 +88,7 @@ class FakeAuth:
     async def build_comms_config(
         self, options: object, overrides: Mapping[str, object]
     ) -> Any:
-        return {"connectTimeoutMs": 1_000}
+        return WaCommsConfig(noise=WaNoiseConfig(), connect_timeout_ms=1_000)
 
     async def persist_server_static_key(self, key: bytes) -> None:
         self.persisted_keys.append(key)
@@ -142,7 +144,7 @@ class Harness:
     ) -> WaConnectionManager:
         comms = self.comms
 
-        def _create(config: Mapping[str, Any], logger: Logger) -> Any:
+        def _create(config: WaCommsConfig, logger: Logger) -> Any:
             self.restarts += 1
             fresh = FakeComms()
             self.comms = fresh
@@ -279,7 +281,7 @@ async def test_connect_retries_without_routing_info_after_failure() -> None:
     )
     attempts = 0
 
-    def _flaky(config: Mapping[str, Any], logger: Logger) -> Any:
+    def _flaky(config: WaCommsConfig, logger: Logger) -> Any:
         nonlocal attempts
         attempts += 1
         if attempts == 1:

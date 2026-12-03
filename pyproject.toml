@@ -41,6 +41,10 @@ extend-exclude = ["zapy/_proto/", ".hstack/", ".venv/"]
 [tool.ruff.lint]
 select = ["E", "F"]
 
+[tool.ruff.lint.per-file-ignores]
+# Generated data table (scripts/gen_abprops.py); long data lines are expected.
+"zapy/_protocol/abprops_spec.py" = ["E501"]
+
 [tool.mypy]
 strict = true
 python_version = "3.10"

@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
-from zapy._signal.types import PreKeyRecord
+if TYPE_CHECKING:
+    from zapy._signal.types import PreKeyRecord
 
 
 class WaPreKeyStore(Protocol):

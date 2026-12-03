@@ -65,6 +65,41 @@ if (pairingMaterialPath) {
     resolveMaterial,
   );
 }
+
+// Opt-in echo-peer mode for the facade live test
+// (`tests/test_facade_live.py`). After pairing settles and the client
+// reconnects with its login payload, a `FakePeer` sends one `ping`
+// conversation and waits for the client's `pong` reply, then records the
+// observed reply text so the test can assert the round trip:
+//
+//   ZAPO_ECHO_PEER_JID=5511888888888@s.whatsapp.net
+//   ZAPO_ECHO_PING_TEXT=ping
+//   ZAPO_ECHO_RESULT=/path/to/echo-result.json
+//
+// The file contains `{"ping": ..., "pong": ...}` once the reply arrives.
+// The server keeps serving until killed. Requires the pairing block above
+// (pairing material env) because the peer attaches to the post-pair login
+// pipeline.
+const echoPeerJid = process.env.ZAPO_ECHO_PEER_JID;
+const echoResultPath = process.env.ZAPO_ECHO_RESULT;
+if (pairingMaterialPath && echoPeerJid && echoResultPath) {
+  const pingText = process.env.ZAPO_ECHO_PING_TEXT ?? "ping";
+  const pipelineAfterPair = await server.waitForNextAuthenticatedPipeline(120_000);
+  const peer = await server.createFakePeer({ jid: echoPeerJid }, pipelineAfterPair);
+  await server.triggerPreKeyUpload(pipelineAfterPair);
+  const pongPromise = peer.expectMessage({ timeoutMs: 120_000 });
+  await peer.sendConversation(pingText);
+  const received = await pongPromise;
+  const conversation = received.message?.conversation;
+  const extended = received.message?.extendedTextMessage;
+  const pong =
+    typeof conversation === "string"
+      ? conversation
+      : typeof extended?.text === "string"
+        ? extended.text
+        : null;
+  writeFileSync(echoResultPath, JSON.stringify({ ping: pingText, pong }) + "\n");
+}
 const shutdown = async () => {
   try {
     await server.stop();

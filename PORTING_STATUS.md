@@ -16,7 +16,7 @@ Pinned upstream commit: `702fefc7de5cab0eedd43a24fbeb359caf6160ef` (zapo-js v1.1
 | Signal | `src/signal/**` | `zapy/_signal/` | yes | yes | oracle vectors (session X3DH chains, sender-key KDF, cross-decrypt) | L7 gate green: 264 tests pass (incl. 4 integration), ruff clean, mypy strict clean; double-ratchet sessions, sender-key groups, registration, sync APIs ported and byte-identical to the oracle |
 | Messages | `src/message/**`, `client/messaging/**` | `zapy/_message/` | yes | yes | ported oracle suites (crypto, encode, kinds, primitives, link-preview, client, messaging) | L8 gate green: 585 tests pass (incl. 4 integration), ruff clean, mypy strict clean; message crypto/encode/kinds/primitives/link-preview/client/messaging ported |
 | Client + coordinators | `src/client/**` | `zapy/_client/` | yes | yes | ported oracle suites (coordinators, events, newsletter, persistence, plugins, tokens, builders) | L9 gate green: 1053 tests pass (incl. 4 integration), ruff clean, mypy strict clean; WaClient, connection manager, 20 coordinators, events, newsletter, persistence, plugins, tokens ported (WaMobile* excluded as non-goal) |
-| Facade | §6 target snippet | `zapy/client.py`, `events.py` | no | no | no | L10 gate |
+| Facade | §6 target snippet | `zapy/client.py`, `events.py` | yes | yes | live QR pairing + ping/pong echo round-trip | L10 gate green: 1136 unit tests pass, ruff clean, mypy strict clean; `tests/test_facade_live.py` (3 integration tests) pairs through the fake server and proves the public `Client`/`@client.on("message")`/`msg.reply` ping/pong round-trip verbatim; `examples/echo_bot.py`, `llm_agent.py`, `multi_session.py` compile and drive the same proven path |
 | Media | `src/media/**` | `zapy/_media/` | no | no | no | L11 gate |
 | App-state, groups, newsletters, privacy, profile, presence, status | `src/appstate/**`, coordinators | `zapy/_appstate/`, coordinators | no | no | no | L12 gate |
 
@@ -61,6 +61,27 @@ Pinned upstream commit: `702fefc7de5cab0eedd43a24fbeb359caf6160ef` (zapo-js v1.1
 - `zapy/_protocol/message.py` + `zapy/_transport/wa_version_fetcher.py`
   (landed in L9): stanza vocabularies/nack codes and the sw.js/Android
   version scrapers (injectable fetch, no network in tests).
+
+## Deviations (landed in L10)
+
+- `zapy/_message/client.py` (facade send path): `publish_node` and
+  `publish_encrypted` are `async def` (the oracle's `publishNode` is
+  `async`); the L8 sync port could not await the runtime query. The
+  query hook accepts sync or async implementations. `time.sleep`
+  became `await asyncio.sleep`.
+- `zapy/_client/connection/manager.py`: `build_comms_config` returns
+  the `WaCommsConfig` dataclass and the manager reads
+  `comms_config.connect_timeout_ms` (attribute access, mirroring
+  `WaConnectionManager.ts:358`); the L9 `.get("connectTimeoutMs")`
+  dict shape never matched the runtime object.
+- `zapy/_message/client.py`: `WaMessagePublishResult`,
+  `WaMessageAckMetadata`, `WaMessageUploadInfo` are imported from the
+  canonical `zapy._message.types` (the L8 client-local duplicates broke
+  `isinstance` across the dispatch boundary). `addressing_mode` keeps
+  the canonical `Literal["pn", "lid"] | None`; `ack` is optional.
+- `tools/fake_server_runner/run.mjs` echo-peer mode also accepts a
+  quoted `extendedTextMessage.text` pong (facade `msg.reply` quotes by
+  default), not just a plain `conversation`.
 
 ## Open questions
 

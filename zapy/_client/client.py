@@ -14,6 +14,7 @@ import importlib
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from zapy._client.plugins.install import WaClientPluginInstallInput
 from zapy._infra.log import Logger, get_logger
 from zapy._transport.node.query import assert_iq_result, query_with_context
 from zapy._transport.types import BinaryNode
@@ -136,14 +137,20 @@ class WaClient:
         self._logger: Logger = base.logger
         self._stores: Any = base.session_store
         WriteBehindPersistence = _load(
-            "zapy._client.persistence.write_behind:WriteBehindPersistence"
+            "zapy._client.persistence.write_behind_persistence:WriteBehindPersistence"
+        )
+        WriteBehindStores = _load(
+            "zapy._client.persistence.write_behind_persistence:WriteBehindStores"
+        )
+        WaEphemeralObserverOptions = _load(
+            "zapy._client.persistence.ephemeral_setting:WaEphemeralObserverOptions"
         )
         self._write_behind: Any = WriteBehindPersistence(
-            {
-                "message_store": self._stores.messages,
-                "thread_store": self._stores.threads,
-                "contact_store": self._stores.contacts,
-            },
+            WriteBehindStores(
+                message_store=self._stores.messages,
+                thread_store=self._stores.threads,
+                contact_store=self._stores.contacts,
+            ),
             self._logger,
             self._options.write_behind,
         )
@@ -152,10 +159,10 @@ class WaClient:
         )
         self._observe_ephemeral_setting: Callable[[Any], None] = (
             create_ephemeral_observer(
-                {
-                    "logger": self._logger,
-                    "chat_metadata_store": self._stores.chat_metadata,
-                }
+                WaEphemeralObserverOptions(
+                    logger=self._logger,
+                    chat_metadata_store=self._stores.chat_metadata,
+                )
             )
         )
         self._connect_promise: asyncio.Task[None] | None = None
@@ -198,13 +205,13 @@ class WaClient:
         self._deps: WaClientDependencies = build_wa_client_dependencies(base, runtime)
         self._app_state_sync: Any = self._deps.app_state_sync
         self._media_transfer: Any = self._deps.media_transfer
-        self._plugin_install_input: dict[str, Any] = {
-            "options": self._options,
-            "logger": self._logger,
-            "stores": self._stores,
-            "deps": self._deps,
-            "query_with_context": self._query_with_context,
-        }
+        self._plugin_install_input = WaClientPluginInstallInput(
+            options=self._options,
+            logger=self._logger,
+            stores=self._stores,
+            deps=self._deps,
+            query_with_context=self._query_with_context,
+        )
         self._install_plugins()
         self._bind_node_transport_events()
         self.on(

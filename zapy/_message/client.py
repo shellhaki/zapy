@@ -10,11 +10,18 @@ land; the call sites already match the canonical shapes.
 
 from __future__ import annotations
 
-import time
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+import asyncio
+import inspect
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
+from typing import Literal
 
 from zapy._infra.log import Logger
+from zapy._message.types import (
+    WaMessageAckMetadata,
+    WaMessagePublishResult,
+    WaMessageUploadInfo,
+)
 from zapy._message.messaging import (
     MESSAGE_ACK_TIMEOUT_MS,
     MESSAGE_MAX_ATTEMPTS,
@@ -138,41 +145,6 @@ class WaMessagePublishOptions:
 
 
 @dataclass(frozen=True, slots=True)
-class WaMessageAckMetadata:
-    """Ack metadata extracted from the server publish response."""
-
-    refresh_lid: bool = False
-    t: str | None = None
-    sync: str | None = None
-    phash: str | None = None
-    addressing_mode: str | None = None
-    count: int | None = None
-    error: int | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class WaMessageUploadInfo:
-    """CDN location of an uploaded media payload backing a sent message."""
-
-    url: str = ""
-    direct_path: str = ""
-    file_sha256: bytes = b""
-    file_length: int = 0
-    metadata_url: str | None = None
-
-
-@dataclass(frozen=True, slots=True)
-class WaMessagePublishResult:
-    """Server ack for a published ``<message>`` stanza plus send metadata."""
-
-    id: str = ""
-    attempts: int = 0
-    ack_node: BinaryNode | None = None
-    ack: WaMessageAckMetadata = field(default_factory=WaMessageAckMetadata)
-    upload: WaMessageUploadInfo | None = None
-
-
-@dataclass(frozen=True, slots=True)
 class WaEncryptedMessageInput:
     """Pre-encrypted message envelope published as one ``<message>`` stanza."""
 
@@ -220,7 +192,7 @@ class MessagePublishNackError(ValueError):
 
 
 SendNodeFn = Callable[[BinaryNode], None]
-QueryNodeFn = Callable[[BinaryNode, float | None], BinaryNode]
+QueryNodeFn = Callable[[BinaryNode, float | None], BinaryNode | Awaitable[BinaryNode]]
 
 
 class WaMessageClient:
@@ -243,7 +215,7 @@ class WaMessageClient:
         self._default_max_attempts = default_max_attempts
         self._default_retry_delay_ms = default_retry_delay_ms
 
-    def publish_node(
+    async def publish_node(
         self,
         node: BinaryNode,
         options: WaMessagePublishOptions | None = None,
@@ -284,7 +256,8 @@ class WaMessageClient:
                         "id": node.attrs.get("id"),
                     },
                 )
-                ack_node = self._query(node, ack_timeout_ms)
+                pending = self._query(node, ack_timeout_ms)
+                ack_node = await pending if inspect.isawaitable(pending) else pending
                 ack_id = ack_node.attrs.get("id")
                 if not ack_id:
                     raise ValueError("message publish ack node missing id")
@@ -348,7 +321,7 @@ class WaMessageClient:
                             else str(last_error),
                         },
                     )
-                    time.sleep(retry_delay_ms * attempt / 1_000)
+                    await asyncio.sleep(retry_delay_ms * attempt / 1_000)
                     continue
                 self._logger.warn(
                     "message publish attempt failed",
@@ -365,14 +338,14 @@ class WaMessageClient:
 
         raise last_error or ValueError("message publish failed")
 
-    def publish_encrypted(
+    async def publish_encrypted(
         self,
         message_input: WaEncryptedMessageInput,
         options: WaMessagePublishOptions | None = None,
     ) -> WaMessagePublishResult:
         """Build the encrypted envelope from ``message_input`` and publish it."""
         node = self.build_encrypted_message_node(message_input)
-        return self.publish_node(node, options)
+        return await self.publish_node(node, options)
 
     def send_message_node(self, node: BinaryNode) -> None:
         """Fire-and-forget ``<message>`` send without awaiting an ack."""
@@ -477,12 +450,13 @@ class WaMessageClient:
 
     def _extract_ack_metadata(self, ack_node: BinaryNode) -> WaMessageAckMetadata:
         addressing_mode_raw = ack_node.attrs.get("addressing_mode")
-        addressing_mode = (
-            addressing_mode_raw
-            if addressing_mode_raw
-            in (WA_ADDRESSING_MODES["PN"], WA_ADDRESSING_MODES["LID"])
-            else None
-        )
+        addressing_mode: Literal["pn", "lid"] | None
+        if addressing_mode_raw == WA_ADDRESSING_MODES["PN"]:
+            addressing_mode = "pn"
+        elif addressing_mode_raw == WA_ADDRESSING_MODES["LID"]:
+            addressing_mode = "lid"
+        else:
+            addressing_mode = None
         return WaMessageAckMetadata(
             t=ack_node.attrs.get("t"),
             sync=ack_node.attrs.get("sync"),
