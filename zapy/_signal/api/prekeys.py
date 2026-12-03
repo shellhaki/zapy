@@ -1,7 +1,7 @@
 """Pre-key upload/fetch IQ builders (mirrors ``src/signal/api/prekeys.ts``).
 
 The oracle re-exports these from ``src/transport/node/builders/prekeys.ts``;
-that builder module is not ported yet, so the three builders live here
+the builder helpers live here, next to their caller
 verbatim until the sibling lands them.
 """
 

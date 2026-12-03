@@ -211,8 +211,7 @@ async def _run_mex_query(
         raise ValueError(f"mex/{op_name} response missing <result>")
     if result.attrs.get("format", "json") != "json":
         raise NotImplementedError(
-            "zapy._client.coordinators.profile: mex argo payloads are not "
-            "ported yet, see PORTING_STATUS.md"
+            "zapy._client.coordinators.profile: mex argo payloads are not supported yet"
         )
     raw = result.content
     if isinstance(raw, list) or raw is None:

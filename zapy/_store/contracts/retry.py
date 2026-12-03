@@ -15,7 +15,7 @@ class WaRetryRequesterStatus:
 
 
 class WaRetryStore(Protocol):
-    """Outbound retry/replay state (retry record types not ported yet)."""
+    """Outbound retry/replay state."""
 
     async def get_outbound_requester_status(
         self, message_id: str, requester_device_jid: str

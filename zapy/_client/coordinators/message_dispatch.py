@@ -1226,7 +1226,7 @@ class WaMessageDispatchCoordinator:
         if is_group:
             raise NotImplementedError(
                 "zapy._client.coordinators.message_dispatch.send_message: "
-                "group sends need the sender-key flow, see PORTING_STATUS.md"
+                "group sends need the sender-key flow, which is not supported yet"
             )
         direct_recipient_jid = await self._resolve_direct_recipient_lid(
             to_user_jid(recipient_jid)
@@ -1523,19 +1523,19 @@ class WaMessageDispatchCoordinator:
         status_setting: str | None = None,
         options: dict[str, Any] | None = None,
     ) -> WaMessagePublishResult:
-        """Publish a status message (not ported yet, see module docstring)."""
+        """Publish a status message (not supported yet)."""
         raise NotImplementedError(
             "zapy._client.coordinators.message_dispatch.publish_status_message: "
-            "not ported yet, see PORTING_STATUS.md"
+            "status messages are not supported yet"
         )
 
     async def publish_broadcast_list_message(
         self, list_jid: str, message: MessageDict, recipients: list[str]
     ) -> WaMessagePublishResult:
-        """Publish a broadcast-list message (not ported yet, see module docstring)."""
+        """Publish a broadcast-list message (not supported yet)."""
         raise NotImplementedError(
             "zapy._client.coordinators.message_dispatch."
-            "publish_broadcast_list_message: not ported yet, see PORTING_STATUS.md"
+            "broadcast-list messages are not supported yet"
         )
 
 

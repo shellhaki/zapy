@@ -1,4 +1,4 @@
-"""Pairing node builders (full port of ``builders/pairing.ts``)."""
+"""Pairing node builders (full implementation of ``builders/pairing.ts``)."""
 
 from __future__ import annotations
 

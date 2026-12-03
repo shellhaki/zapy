@@ -1,10 +1,10 @@
-# PORTING_STATUS.md
+# Module coverage
 
-Pinned upstream commit: `702fefc7de5cab0eedd43a24fbeb359caf6160ef` (zapo-js v1.12.2)
+Reference implementation commit: `702fefc7de5cab0eedd43a24fbeb359caf6160ef` (zapo-js v1.12.2; attribution in NOTICE)
 
 ## Status
 
-| Module | TS path | Py path | Ported | Tests ported | Vectors | Notes |
+| Module | Reference path | Py path | Done | Tests | Vectors | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
 | Tooling | — | `pyproject.toml`, `scripts/`, `tools/gen_vectors/` | yes | smoke only | L0 gate green: pytest 1 passed, ruff clean, mypy strict clean, both generators produce output, tsx smoke dumps vectors |
 | Crypto core | `src/crypto/**` | `zapy/_crypto/` | yes | yes | `tests/vectors/crypto.json` (14 sections) | L1 gate green: 43 tests pass, ruff clean, mypy strict clean; vectors match incl. TS-recorded XEdDSA transcript interop |
@@ -12,13 +12,13 @@ Pinned upstream commit: `702fefc7de5cab0eedd43a24fbeb359caf6160ef` (zapo-js v1.1
 | Frame codec + Noise | `src/transport/noise/**` | `zapy/_transport/noise/` | yes | yes | `tests/vectors/noise_handshake.json` (XX/IK/fallback/socket) | L3 gate green: 69 tests pass, ruff clean, mypy strict clean; XX/IK/fallback wire bytes + post-handshake probe ciphertexts byte-identical both directions |
 | Node transport | `src/transport/node/**`, keepalive, `WaComms` | `zapy/_transport/node/`, keepalive, `comms.py`, `web_socket.py` | yes | yes | fake-server integration (connect+handshake+ping, keepalive, timeout) | L4 gate green: 98 tests pass, ruff clean, mypy strict clean; IQ round-trip, keepalive pings, and timeout proven against the live TS fake server |
 | Auth + pairing | `src/auth/**` | `zapy/_auth/` | yes | yes | fake-server QR pairing (pair-device → pair-success → 515) | L5 gate green: 138 unit tests pass, ruff clean, mypy strict clean; pairing/shortcake flows, auth client, and live QR handshake proven |
-| Stores | `src/store/**` | `zapy/_store/` | yes | yes | ported oracle suites (contracts, memory providers, cache, idle-ttl, locks, create-store) | L6 gate green: 204 tests pass (incl. 4 integration), ruff clean, mypy strict clean; all 16 contract domains, memory backends, locks, caches, noop stores, and the store factory ported |
-| Signal | `src/signal/**` | `zapy/_signal/` | yes | yes | oracle vectors (session X3DH chains, sender-key KDF, cross-decrypt) | L7 gate green: 264 tests pass (incl. 4 integration), ruff clean, mypy strict clean; double-ratchet sessions, sender-key groups, registration, sync APIs ported and byte-identical to the oracle |
-| Messages | `src/message/**`, `client/messaging/**` | `zapy/_message/` | yes | yes | ported oracle suites (crypto, encode, kinds, primitives, link-preview, client, messaging) | L8 gate green: 585 tests pass (incl. 4 integration), ruff clean, mypy strict clean; message crypto/encode/kinds/primitives/link-preview/client/messaging ported |
-| Client + coordinators | `src/client/**` | `zapy/_client/` | yes | yes | ported oracle suites (coordinators, events, newsletter, persistence, plugins, tokens, builders) | L9 gate green: 1053 tests pass (incl. 4 integration), ruff clean, mypy strict clean; WaClient, connection manager, 20 coordinators, events, newsletter, persistence, plugins, tokens ported (WaMobile* excluded as non-goal) |
+| Stores | `src/store/**` | `zapy/_store/` | yes | yes | reference suites (contracts, memory providers, cache, idle-ttl, locks, create-store) | L6 gate green: 204 tests pass (incl. 4 integration), ruff clean, mypy strict clean; all 16 contract domains, memory backends, locks, caches, noop stores, and the store factory covered |
+| Signal | `src/signal/**` | `zapy/_signal/` | yes | yes | reference vectors (session X3DH chains, sender-key KDF, cross-decrypt) | L7 gate green: 264 tests pass (incl. 4 integration), ruff clean, mypy strict clean; double-ratchet sessions, sender-key groups, registration, sync APIs covered and byte-identical to the reference |
+| Messages | `src/message/**`, `client/messaging/**` | `zapy/_message/` | yes | yes | reference suites (crypto, encode, kinds, primitives, link-preview, client, messaging) | L8 gate green: 585 tests pass (incl. 4 integration), ruff clean, mypy strict clean; message crypto/encode/kinds/primitives/link-preview/client/messaging covered |
+| Client + coordinators | `src/client/**` | `zapy/_client/` | yes | yes | reference suites (coordinators, events, newsletter, persistence, plugins, tokens, builders) | L9 gate green: 1053 tests pass (incl. 4 integration), ruff clean, mypy strict clean; WaClient, connection manager, 20 coordinators, events, newsletter, persistence, plugins, tokens covered (WaMobile* excluded as non-goal) |
 | Facade | §6 target snippet | `zapy/client.py`, `events.py` | yes | yes | live QR pairing + ping/pong echo round-trip | L10 gate green: 1136 unit tests pass, ruff clean, mypy strict clean; `tests/test_facade_live.py` (3 integration tests) pairs through the fake server and proves the public `Client`/`@client.on("message")`/`msg.reply` ping/pong round-trip verbatim; `examples/echo_bot.py`, `llm_agent.py`, `multi_session.py` compile and drive the same proven path |
 | Media | `src/media/**` | `zapy/_media/` | yes | yes | oracle vectors (encrypt byte-identical, sidecars, retry gold hex) + loopback upload/download round-trip | L11 gate green: 1207 unit tests pass, ruff clean, mypy strict clean; `tests/_media` (48 unit + 5 loopback-integration) covers crypto/container/sticker/conn/transfer/messages; media send + HQ-thumbnail upload NIs lifted; coordinator `download`/`download_to_file`/`download_bytes` wired |
-| App-state, groups, newsletters, privacy, profile, presence, status | `src/appstate/**`, coordinators | `zapy/_appstate/`, coordinators | yes | yes | ported oracle suites (crypto, encoding, parsers, sync) | L12 gate green: 16 ported tests pass, ruff clean, mypy strict clean; all 22 non-mobile coordinators already ported in L9, `app_state_mutation` needed no new wiring |
+| App-state, groups, newsletters, privacy, profile, presence, status | `src/appstate/**`, coordinators | `zapy/_appstate/`, coordinators | yes | yes | reference suites (crypto, encoding, parsers, sync) | L12 gate green: 16 tests pass, ruff clean, mypy strict clean; all 22 non-mobile coordinators already covered in L9, `app_state_mutation` needed no new wiring |
 
 ## Deviations
 
@@ -49,7 +49,7 @@ Pinned upstream commit: `702fefc7de5cab0eedd43a24fbeb359caf6160ef` (zapo-js v1.1
   their leaf modules (e.g. `zapy._store.contracts.device_list`), never from
   the `zapy._store.contracts` package `__init__`, or the
   store→auth→signal→store cycle breaks isolated test collection.
-- `zapy/_retry/` (landed in L9): full `src/retry/*` port (codec, parse,
+- `zapy/_retry/` (landed in L9): full `src/retry/*` coverage (codec, parse,
   reason, replay service, outbound tracker) wired into the retry
   coordinator's resend path; the coordinator keeps its own record dialect
   internally and converts at the resend boundary. The tracker tolerates
@@ -80,7 +80,7 @@ Pinned upstream commit: `702fefc7de5cab0eedd43a24fbeb359caf6160ef` (zapo-js v1.1
 
 - `zapy/_message/client.py` (facade send path): `publish_node` and
   `publish_encrypted` are `async def` (the oracle's `publishNode` is
-  `async`); the L8 sync port could not await the runtime query. The
+  `async`); the L8 sync implementation could not await the runtime query. The
   query hook accepts sync or async implementations. `time.sleep`
   became `await asyncio.sleep`.
 - `zapy/_client/connection/manager.py`: `build_comms_config` returns
@@ -114,7 +114,7 @@ Pinned upstream commit: `702fefc7de5cab0eedd43a24fbeb359caf6160ef` (zapo-js v1.1
 - CI runs integration tests against a fresh `zapo` clone at the pinned commit;
   locally the oracle defaults to a sibling `zapo` checkout (`ZAPO_ORACLE` override).
 
-- `WaMobileClientPayload` (and its test) is intentionally not ported: it is
+- `WaMobileClientPayload` (and its test) is intentionally not covered: it is
   mobile-flow impersonation under the AGENTS.md non-goals (`WaMobile*`).
 - `WaNoiseSession.start` is a sync method returning an awaitable (instead of
   `async def`) so its reset/setup prefix runs at call time like the TS
@@ -133,7 +133,7 @@ Pinned upstream commit: `702fefc7de5cab0eedd43a24fbeb359caf6160ef` (zapo-js v1.1
   ranges from the real tables, not the survey.
 - Packed-string length semantics (resolved in L2, no deviation): the encoder classifies and packs on UTF-16 code units exactly like TS (`charCodeAt`/UTF-16 `length`); UTF-8 encoding replaces lone surrogates with U+FFFD like `TextEncoder`. Golden vectors (nibble/hex packing) pass byte-identical.
 - Structural note: L2 added `zapy/_protocol/defaults.py` (server names only; full `WA_DEFAULTS` lands with the protocol layer) and `zapy/_transport/types.py` (`BinaryNode`), mirroring `src/protocol/` and `src/transport/types.ts`.
-- `nativeBackend` scope: TS resolves an optional NAPI/WASM accelerator; Python ports pure-Python (`cryptography` + stdlib) only. No behavior is owed to the env-var matrix.
+- `nativeBackend` scope: TS resolves an optional NAPI/WASM accelerator; Python uses pure-Python (`cryptography` + stdlib) only. No behavior is owed to the env-var matrix.
 - TS ships no Noise handshake vectors and sessions use fresh ephemeral keys, so a fixed-key vector generator must be written for L3.
 
 ## Decisions

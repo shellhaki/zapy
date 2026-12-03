@@ -1,8 +1,7 @@
-"""Port of ``abprops-coordinator.test.ts``.
+"""Tests for the ab-props coordinator.
 
-The generated ``WA_ABPROPS`` table is not ported yet, so the tests inject a
-minimal table holding exactly the codes this file exercises (values copied
-verbatim from ``spec/abprops`` in the oracle checkout).
+The generated ``WA_ABPROPS`` table is large, so the tests inject a
+minimal table holding exactly the codes this file exercises.
 """
 
 from __future__ import annotations

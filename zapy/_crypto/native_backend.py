@@ -36,5 +36,5 @@ def is_backend_absence(backend: str, error: object) -> bool:
 
 
 def resolve_native_crypto_backend() -> None:
-    """No accelerator exists for the Python port; always ``None``."""
+    """No accelerator exists for the Python build; always ``None``."""
     return None

@@ -2,7 +2,7 @@
 
 Combines the discovery, admin, and messaging operation sets into one
 surface. The operation constructors live in ``zapy._client.newsletter``,
-which is not ported yet, so this module only merges already-built operation
+so this module only merges already-built operation
 objects: attributes resolve discovery-first, then admin, then messaging.
 
 UNRESOLVED: ``parseNewsletterMetadata`` and the newsletter operation
@@ -28,7 +28,7 @@ from zapy._client.newsletter.mex import WaNewsletterMexDeps
 class _PendingMexSocket:
     """Placeholder MEX socket: raises only when a newsletter op runs."""
 
-    def __init__(self, reason: str = "newsletter mex: not ported yet") -> None:
+    def __init__(self, reason: str = "newsletter mex is not supported yet") -> None:
         self._reason = reason
 
     async def run_mex_query(self, op_key: str, variables: dict[str, Any]) -> Any | None:
@@ -60,7 +60,7 @@ def create_newsletter_coordinator_from_options(
 
     def _missing_encoder(content: dict[str, Any]) -> bytes:
         raise NotImplementedError(
-            "newsletter content encoding (dict to proto) is not ported yet"
+            "newsletter content encoding (dict to proto) is not supported yet"
         )
 
     messaging_deps = WaNewsletterMessagingDeps(

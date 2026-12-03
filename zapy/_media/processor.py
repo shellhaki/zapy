@@ -1,8 +1,8 @@
 """Media processor interfaces (mirrors ``src/media/processor.ts``).
 
-The member names follow the ``zapy._client.media`` snake_case contract
-(the landed port of ``src/client/media.ts``), so the two ``Protocol``
-shapes stay structurally identical; see that module for the runner.
+The member names follow the ``zapy._client.media`` snake_case contract,
+so the two ``Protocol`` shapes stay structurally identical; see that
+module for the runner.
 """
 
 from __future__ import annotations

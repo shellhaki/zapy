@@ -2,12 +2,12 @@
 
 Author: shellhaki
 Status: spec
-Oracle: `/Users/shellhaki/zapo` at `702fefc7de5cab0eedd43a24fbeb359caf6160ef` (read-only, never edit)
+Reference: `/Users/shellhaki/zapo` at `702fefc7de5cab0eedd43a24fbeb359caf6160ef` (read-only, never edit)
 
 ## Fixed technology
 
 Python 3.10+, `asyncio` only, `websockets`, `cryptography`, `protobuf`.
-XEdDSA / Edwards math is a pure-Python port of `src/crypto/core/xeddsa.ts` + `src/crypto/math/*`.
+XEdDSA / Edwards math is pure Python (no BigInt workarounds needed).
 Models are frozen dataclasses with `slots`. Bytes stay `bytes` / `bytearray` / `memoryview`, never `str`.
 Logging is stdlib `logging` under `zapy.<module>`. Tests are `pytest` + `pytest-asyncio`.
 Lint/format/types: `ruff`, `mypy --strict` on `zapy/`. Packaging: `pyproject.toml`, core deps only
@@ -20,9 +20,9 @@ underscore-prefixed; only `zapy/__init__.py` is public. Layout, naming (`WaFooBa
 to `snake_case` module, `camelCase` to `snake_case`, constants stay `SCREAMING_SNAKE`,
 event names kept identical), and the facade rules in `AGENTS.md` §5–§6 apply unchanged.
 
-## Port order (strict, bottom-up)
+## Build order (strict, bottom-up)
 
-Do not start a layer until the previous gate passes. Within a layer, port in listed order.
+Do not start a layer until the previous gate passes. Within a layer, build in listed order.
 
 | # | Layer | TS source | Gate |
 | - | ----- | --------- | ---- |
@@ -44,14 +44,14 @@ Milestones: after layer 5, "it can log in". After layers 8–10, "it can chat" �
 
 ## How every module is proven
 
-1. Read the whole TS file plus its `__tests__/*.test.ts` before writing Python.
-2. Port the tests with the code — all ~124 TS test files get pytest equivalents.
+1. Read the whole reference file plus its `__tests__/*.test.ts` before writing Python.
+2. Cover the reference tests with code — every `__tests__/*.test.ts` gets pytest equivalents.
 3. Golden vectors first for byte-level modules: small Node scripts in `tools/gen_vectors/`
-   dump TS inputs/outputs to `tests/vectors/*.json`; Python asserts exact equality.
-4. Integration goes through upstream `packages/fake-server` as a subprocess fixture,
+   dump reference inputs/outputs to `tests/vectors/*.json`; Python asserts exact equality.
+4. Integration goes through the reference `packages/fake-server` as a subprocess fixture,
    pointed at via test-only `chat_socket_urls` / `noise_root_ca` overrides. No real
    WhatsApp servers from automated tests. `tests/flow/` live tests are maintainer-only.
-5. Coverage stays at or above the TS line coverage of the equivalent modules.
+5. Coverage stays at or above the reference line coverage of the equivalent modules.
 
 ## Per-module done checklist
 
@@ -61,6 +61,6 @@ row updated with deviations logged, no orphan TODOs.
 
 Every task ends: tests green, `ruff` + `mypy --strict` clean, `PORTING_STATUS.md`
 updated, one focused conventional commit (e.g. `feat(noise): port handshake`).
-Unported surface raises `NotImplementedError("zapy.<module>: not ported yet, see PORTING_STATUS.md")`.
+Unsupported surface raises `NotImplementedError("zapy.<module>: <feature> is not supported yet")`.
 A required deviation gets a `# DEVIATION:` comment plus a `PORTING_STATUS.md` entry.
 Blocked protocol questions go under "Open questions" and work continues elsewhere.

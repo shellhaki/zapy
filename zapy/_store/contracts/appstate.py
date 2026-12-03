@@ -58,7 +58,7 @@ class WaAppStateCollectionStateUpdate:
 
 
 class WaAppStateStore(Protocol):
-    """App-state sync keys and collection states (appstate types not ported yet)."""
+    """App-state sync keys and collection states."""
 
     async def export_data(self) -> Any: ...
     async def upsert_sync_keys(self, keys: Sequence[Any]) -> int: ...

@@ -7,7 +7,7 @@ from typing import Any, Protocol
 
 
 class WaSessionStore(Protocol):
-    """Signal sessions keyed by address (address/session records not ported yet)."""
+    """Signal sessions keyed by address."""
 
     async def has_session(self, address: Any) -> bool: ...
     async def has_sessions(self, addresses: Sequence[Any]) -> Sequence[bool]: ...

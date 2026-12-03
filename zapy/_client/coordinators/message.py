@@ -61,9 +61,9 @@ from zapy._transport.types import BinaryNode
 from zapy._util.coercion import resolve_optional_positive, resolve_positive
 from zapy._util.primitives import to_error
 
-# TEMPORARY (sibling protocol layer not yet ported): verbatim ports of the
-# used parts of ``src/protocol/jid.ts``. They move to ``zapy._protocol.jid``
-# once that lands; the call sites already match the canonical shapes.
+# Local copies of the used parts of the JID helpers. They move to
+# ``zapy._protocol.jid`` once that layer lands; the call sites already
+# match the canonical shapes.
 _MAX_SAFE_INTEGER = 2**53 - 1
 
 
@@ -116,9 +116,8 @@ def _apply_device_to_jid(user_jid: str, device: int | None) -> str:
     return f"{user}:{device}@{server or _defaults.HOST_DOMAIN}"
 
 
-# TEMPORARY (sibling media layer not yet ported): verbatim copy of the
-# ``MEDIA_UPLOAD_PATHS`` rows this coordinator addresses. The canonical table
-# lives in the media layer once it lands.
+# Local copy of the ``MEDIA_UPLOAD_PATHS`` rows this coordinator addresses.
+# The canonical table lives in the media layer.
 MEDIA_UPLOAD_PATHS: dict[str, str] = {
     "image": "/mms/image",
     "video": "/mms/video",
@@ -145,10 +144,8 @@ MEDIA_UPLOAD_PATHS: dict[str, str] = {
     "waffle-video": "/mms/waffle-video",
 }
 
-# TEMPORARY (sibling transport layer not yet ported): minimal verbatim port
-# of ``dispatchMexQuery``/``runMexQuery`` from
-# ``src/transport/node/mex/client.ts`` covering the JSON response path every
-# message operation uses. The argo binary path belongs to the mex worker.
+# Local ``dispatchMexQuery``/``runMexQuery`` covering the JSON response path
+# every message operation uses. The argo binary path belongs to the mex worker.
 _MEX_DEFAULT_TIMEOUT_MS = 32_000
 
 
@@ -188,8 +185,7 @@ async def _run_mex_query(
         raise ValueError(f"mex/{op_name} response missing <result>")
     if result.attrs.get("format", "json") != "json":
         raise NotImplementedError(
-            "zapy._client.coordinators.message: mex argo payloads are not "
-            "ported yet, see PORTING_STATUS.md"
+            "zapy._client.coordinators.message: mex argo payloads are not supported yet"
         )
     raw = result.content
     if isinstance(raw, list) or raw is None:

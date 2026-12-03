@@ -8,15 +8,23 @@ jobs:
     strategy:
       matrix:
         python-version: ["3.10", "3.11", "3.12", "3.13"]
+    env:
+      ZAPO_ORACLE: ${{ github.workspace }}/zapo-oracle
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: vinikjkkj/zapo
+          # Pinned in PORTING_STATUS.md; keep in sync.
+          ref: 702fefc7de5cab0eedd43a24fbeb359caf6160ef
+          path: zapo-oracle
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
       - run: pip install -e ".[dev]"
       - run: python scripts/gen_tokens.py && python scripts/gen_proto.py && git diff --exit-code -- zapy/
       - run: ruff check .
-      - run: mypy
+      - run: mypy zapy scripts tests
       - run: pytest -m "not integration"
 
   smoke-macos:

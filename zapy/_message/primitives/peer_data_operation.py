@@ -7,7 +7,7 @@ Protocol messages are plain ``dict`` trees; the publish path
 ``zapy._message.messaging.key_protocol``) takes dicts.
 
 TEMPORARY (sibling layers not yet ported): :func:`_to_user_jid` is a verbatim
-port of the used part of ``src/protocol/jid.ts``. It moves to
+implementation of the used part of ``src/protocol/jid.ts``. It moves to
 ``zapy._protocol.jid`` once that lands.
 """
 

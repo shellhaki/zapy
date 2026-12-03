@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "zapy"
-version = "0.0.0"
+version = "0.1.0"
 description = "WhatsApp Web client library for Python, simple asyncio API for AI agents, focused on ease and performance"
 readme = "README.md"
 requires-python = ">=3.10"

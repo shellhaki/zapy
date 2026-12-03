@@ -1,4 +1,4 @@
-"""Shortcake node builders (full port of ``builders/shortcake.ts``)."""
+"""Shortcake node builders (full implementation of ``builders/shortcake.ts``)."""
 
 from __future__ import annotations
 

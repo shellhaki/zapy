@@ -283,9 +283,7 @@ class _MissingSibling:
     def __getattr__(self, item: str) -> Any:
         if item.startswith("__") and item.endswith("__"):
             raise AttributeError(item)
-        raise NotImplementedError(
-            f"{self._path}: not ported yet, see PORTING_STATUS.md"
-        )
+        raise NotImplementedError(f"{self._path} is not available in this build")
 
 
 def _load_or_missing(symbol_path: str, layer: str) -> Any:
@@ -299,7 +297,7 @@ def _load_or_missing(symbol_path: str, layer: str) -> Any:
 class _PendingMexSocket:
     """Stand-in MEX socket: construction succeeds, use raises."""
 
-    def __init__(self, reason: str = "mex transport: not ported yet") -> None:
+    def __init__(self, reason: str = "mex transport is not supported yet") -> None:
         self._reason = reason
 
     async def run_mex_query(self, op_key: str, variables: dict[str, Any]) -> Any:
@@ -1170,7 +1168,9 @@ def build_wa_client_dependencies(
             message_secret_store=session_store.message_secret,
             trusted_contact_token=trusted_contact_token,
             emit_addon=lambda event: runtime.emit_event("message_addon", event),
-            mex_socket=_PendingMexSocket("message coordinator mex: not ported yet"),
+            mex_socket=_PendingMexSocket(
+                "message coordinator mex is not supported yet"
+            ),
             peer_data_operation=peer_data_operation,
             is_group_history_send_enabled=lambda: ab_props_coordinator.get_config_value(
                 "group_history_send"
@@ -1295,7 +1295,7 @@ def build_wa_client_dependencies(
         WaProfileCoordinatorOptions(
             query_with_context=runtime.query_with_context,
             generate_sid=generate_usync_sid,
-            mex_socket=_PendingMexSocket("profile mex queries: not ported yet"),
+            mex_socket=_PendingMexSocket("profile mex queries are not supported yet"),
             query_lids_by_phone_jids=lambda phone_jids: (
                 signal_device_sync.query_lids_by_phone_jids(phone_jids)
             ),

@@ -1,8 +1,8 @@
 """Link-preview resolution for outgoing text (mirrors ``link-preview.ts``).
 
-TEMPORARY (sibling layers not yet ported): :func:`find_first_link` is a verbatim
-port of ``src/message/addons/link-preview/detect.ts``. The bytes-inline path
-and the override/disabled control flow are fully ported.
+:func:`find_first_link` is a verbatim implementation of link detection.
+The bytes-inline path and the override/disabled control flow are fully
+covered.
 """
 
 from __future__ import annotations

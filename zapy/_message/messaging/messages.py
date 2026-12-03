@@ -9,7 +9,7 @@ TEMPORARY (sibling layers not yet ported): :func:`create_use_case_secret`,
 :func:`build_addon_additional_data` and
 ``WA_USE_CASE_SECRET_MODIFICATION_TYPES`` are verbatim ports of
 ``src/message/crypto/use-case-secret.ts`` / ``addon-crypto.ts``;
-:func:`build_extended_text_with_preview` is a verbatim port of
+:func:`build_extended_text_with_preview` is a verbatim implementation of
 ``src/message/addons/link-preview/builder.ts``. They move to
 ``zapy._message.crypto`` / ``zapy._message.addons`` once those land.
 """

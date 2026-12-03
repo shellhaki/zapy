@@ -2,7 +2,7 @@
 
 TEMPORARY (sibling layers not yet ported): the ack predicates below are verbatim
 ports of ``src/message/primitives/ack.ts`` and
-:func:`_build_outbound_receipt_node` is a verbatim port of the ``'outbound'``
+:func:`_build_outbound_receipt_node` is a verbatim implementation of the ``'outbound'``
 branch of ``buildReceiptNode`` in ``src/transport/node/builders/global.ts``.
 They move to ``zapy._message.primitives`` / the transport builders once those
 land; the call sites already match the canonical shapes.

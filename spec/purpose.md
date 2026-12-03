@@ -16,17 +16,17 @@ no second runtime, no leaked foreign idioms, fast enough to stay out of the way.
 
 ## Priorities, in order
 
-1. **Protocol parity.** Byte-for-byte identical wire behavior to the TS source.
+1. **Protocol parity.** Byte-for-byte identical wire behavior to the reference implementation.
    A wrong byte means a banned session or a silent failure. There is no "close enough".
 2. **Python ergonomics.** The public API feels native: `asyncio`, `snake_case`,
-   frozen dataclasses with `slots`, decorator events. TS internals never leak out.
+   frozen dataclasses with `slots`, decorator events. Foreign internals never leak out.
 
 ## Non-goals
 
 - VoIP / calls, WAM telemetry, mobile registration flows, the MCP server package,
   the native crypto package. Not built unless the maintainer asks.
-- Performance micro-optimizations from TS (zero-copy tricks, scratch buffers,
-  batched random pools). Behavior is ported, not the optimizations.
+- Performance micro-optimizations from the reference (zero-copy tricks, scratch buffers,
+  batched random pools). Behavior is matched, not the optimizations.
 - A "better" protocol design. Only the public API surface is restructured.
 
 ## Who it serves
@@ -34,7 +34,7 @@ no second runtime, no leaked foreign idioms, fast enough to stay out of the way.
 A Python developer wiring a message handler to an agent or LLM call, running
 one `Client` per session, possibly several sessions per process.
 
-The target experience (must work verbatim when the port is complete):
+The target experience (must keep working, verbatim):
 
 ```python
 from zapy import Client

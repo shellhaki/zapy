@@ -1,0 +1,52 @@
+site_name: zapy docs
+site_description: WhatsApp client library for Python — easy and performant.
+site_author: shellhaki
+repo_url: https://github.com/shellhaki/zapy
+repo_name: shellhaki/zapy
+
+theme:
+  name: material
+  palette:
+    - scheme: default
+      primary: teal
+      accent: lime
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - scheme: slate
+      primary: teal
+      accent: lime
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.top
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+
+markdown_extensions:
+  - admonition
+  - codehilite:
+      guess_lang: false
+  - pymdownx.superfences
+  - pymdownx.tabbed:
+      alternate_style: true
+  - toc:
+      permalink: true
+
+nav:
+  - Introduction: index.md
+  - Quickstart: quickstart.md
+  - Authentication: authentication.md
+  - Sending messages: messages.md
+  - Media: media.md
+  - Stores: stores.md
+  - Events: events.md
+  - API reference:
+      - Client: api/client.md
+      - Events: api/events.md
+      - Stores: api/stores.md
+      - Errors: api/errors.md

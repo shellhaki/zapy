@@ -7,7 +7,7 @@ them on regular accounts.
 DEVIATION: the business-profile/verified-name event parsers
 (``src/client/events/business.ts``), the plaintext media upload helpers
 (``src/client/media.ts``), and the usync log plumbing live in sibling layers
-that are not ported yet. They arrive as injected callables
+that arrive as injected callables
 (``parse_business_profile``, ``parse_verified_name``,
 ``upload_cover_photo_bytes``) so this module stays decoupled until those
 layers land; the IQ shapes already match the canonical ones.

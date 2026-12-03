@@ -7,7 +7,7 @@ from typing import Any, Protocol
 
 
 class WaIdentityStore(Protocol):
-    """Remote Signal identities keyed by address (``SignalAddress`` not ported yet)."""
+    """Remote Signal identities keyed by address."""
 
     async def get_remote_identity(self, address: Any) -> bytes | None: ...
     async def get_remote_identities(

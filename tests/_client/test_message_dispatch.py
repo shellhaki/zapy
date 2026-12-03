@@ -285,9 +285,9 @@ async def test_send_pipeline_group_status_broadcast_raise_not_implemented() -> N
     )
     with pytest.raises(NotImplementedError, match="sender-key flow"):
         await coordinator.send_message(GROUP, "hi")
-    with pytest.raises(NotImplementedError, match="not ported yet"):
+    with pytest.raises(NotImplementedError, match="not supported yet"):
         await coordinator.publish_status_message({"conversation": "hi"}, [ALICE])
-    with pytest.raises(NotImplementedError, match="not ported yet"):
+    with pytest.raises(NotImplementedError, match="not supported yet"):
         await coordinator.publish_broadcast_list_message(
             "list@g.us", {"conversation": "hi"}, [ALICE]
         )

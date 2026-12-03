@@ -1,4 +1,4 @@
-"""Passive-mode stanza builder (full port of ``builders/passive.ts``)."""
+"""Passive-mode stanza builder (full implementation of ``builders/passive.ts``)."""
 
 from __future__ import annotations
 

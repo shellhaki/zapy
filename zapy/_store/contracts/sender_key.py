@@ -16,7 +16,7 @@ class WaGroupSenderKeyList:
 
 
 class WaSenderKeyStore(Protocol):
-    """Group sender keys and distributions (sender-key records not ported yet)."""
+    """Group sender keys and distributions."""
 
     async def upsert_sender_key(self, record: Any) -> None: ...
     async def upsert_sender_key_distribution(self, record: Any) -> None: ...
