@@ -336,6 +336,27 @@ class Client:
             if self._stop_event is not None:
                 self._stop_event.set()
 
+    async def request_pairing_code(self, phone_number: str) -> str:
+        """Request an 8-character link code for ``phone_number``.
+
+        Enter the code on the phone (WhatsApp Settings → Linked devices
+        → Link a device) to pair without scanning a QR. The client must
+        be started; wait for the ``"paired"`` event afterwards.
+
+        Example:
+            ```python
+            await client.start()
+            code = await client.request_pairing_code("+15551234567")
+            print("enter on your phone:", code)
+            await client.wait_for("paired", timeout=120.0)
+            ```
+        """
+        digits = "".join(ch for ch in phone_number.strip() if "0" <= ch <= "9")
+        if not digits:
+            raise ValueError("phone_number must contain digits")
+        code: str = await self._require_inner().auth.request_pairing_code(digits)
+        return code
+
     def run(self) -> None:
         """Connect and block until Ctrl+C (reconnects handled internally).
 

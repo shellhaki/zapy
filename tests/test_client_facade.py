@@ -81,6 +81,19 @@ class FakeGroupCoordinator:
         return [{"jid": item, "status": "ok"} for item in participants]
 
 
+class FakeAuthClient:
+    """Records ``request_pairing_code`` calls and returns a canned code."""
+
+    def __init__(self) -> None:
+        """Build the call log."""
+        self.requested: list[str] = []
+
+    async def request_pairing_code(self, phone_number: str) -> str:
+        """Record the number and resolve a canned 8-character code."""
+        self.requested.append(phone_number)
+        return "ABCD-1234"
+
+
 class FakeWaClient:
     """Duck-typed stand-in for ``WaClient`` (emitter + coordinators)."""
 
@@ -89,6 +102,7 @@ class FakeWaClient:
         self.listeners: dict[str, list[Any]] = {}
         self.message = FakeMessageCoordinator()
         self.group = FakeGroupCoordinator()
+        self.auth = FakeAuthClient()
         self.connected = False
 
     def on(self, event: str, listener: Any) -> FakeWaClient:
@@ -521,3 +535,17 @@ async def test_extract_text_and_media_shapes() -> None:
     assert events.extract_media({"videoMessage": {"a": 1}}) == {"a": 1}
     assert events.extract_media({"conversation": "x"}) is None
     assert events.extract_media(None) is None
+
+
+async def test_request_pairing_code_normalizes_and_delegates() -> None:
+    """Pairing codes strip to digits and reach the inner auth client."""
+    client, fake = _client()
+    assert await client.request_pairing_code("+1 (555) 123-4567") == "ABCD-1234"
+    assert fake.auth.requested == ["15551234567"]
+
+
+async def test_request_pairing_code_rejects_empty() -> None:
+    """Pairing codes need at least one digit in the phone number."""
+    client, _fake = _client()
+    with pytest.raises(ValueError, match="must contain digits"):
+        await client.request_pairing_code("  +--  ")
