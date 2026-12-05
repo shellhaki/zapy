@@ -294,6 +294,7 @@ class WaWebSocket:
                 future.set_result(info)
 
         for entry in pending_sockets:
+
             def _win(entry: _PendingSocket = entry) -> None:
                 win(entry)
 
@@ -342,10 +343,11 @@ class WaWebSocket:
         )
         entry.socket.onopen = on_open
 
-        def _on_error() -> None:
+        def _on_error(_event: object) -> None:
             self._handle_pending_error(entry, on_fail)
 
         entry.socket.onerror = _on_error
+
         def _on_close(event: object) -> None:
             self._handle_pending_close(entry, event, on_fail)
 
@@ -559,7 +561,7 @@ class _WebsocketsAdapter:
         self.binary_type = "arraybuffer"
         self.onopen: Callable[[], None] | None = None
         self.onclose: Callable[[dict[str, Any]], None] | None = None
-        self.onerror: Callable[[], None] | None = None
+        self.onerror: Callable[[object], None] | None = None
         self.onmessage: Callable[[Any], None] | None = None
         self._recv_task: asyncio.Task[None] | None = None
 
@@ -577,18 +579,16 @@ class _WebsocketsAdapter:
                 on_message = self.onmessage
                 if on_message is not None:
                     on_message(message)
-        except Exception:
+        except Exception as exc:
             on_error = self.onerror
             if on_error is not None:
-                on_error()
+                on_error(exc)
         finally:
             code = getattr(self._connection, "close_code", None)
             reason = getattr(self._connection, "close_reason", None) or ""
             on_close = self.onclose
             if on_close is not None:
-                on_close(
-                    {"code": code, "reason": reason, "was_clean": code == 1000}
-                )
+                on_close({"code": code, "reason": reason, "was_clean": code == 1000})
 
     def close(self, code: int = 1000, reason: str = "") -> Any:
         return self._connection.close(code, reason)
